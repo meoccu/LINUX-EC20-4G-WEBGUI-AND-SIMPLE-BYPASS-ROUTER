@@ -1,0 +1,27 @@
+services:
+  ec20-gateway:
+    build: .
+    image: ec20-liquid-gateway:v3.2.0
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}"
+      DEVICE_TOKEN: "${DEVICE_TOKEN:?Set DEVICE_TOKEN}"
+      DATA_DIR: /app/data
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:3080:3080"
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy_data:/data
+      - ./caddy_config:/config
+    depends_on:
+      - ec20-gateway

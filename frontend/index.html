@@ -1,0 +1,1241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="author" content="砂糖橘猫" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>EC20 网关</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/css/liquid-glass.css" />
+</head>
+<body>
+  <!-- TOP DYNAMIC ISLAND (顶部灵动药丸岛) -->
+  <div class="island-anchor">
+    <div class="dynamic-island" id="dynamicIsland">
+      <div class="island-compact" id="islandToggle" aria-controls="hardwareDetails" aria-expanded="false" role="button" tabindex="0" aria-label="设备状态">
+        <div class="island-left"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v12m-4 0h8M8.5 13.5A6 6 0 0 1 12 3a6 6 0 0 1 3.5 10.5M6 17a10 10 0 0 1-1-15m13 15a10 10 0 0 0 1-15"/></svg>
+          <span id="islandCarrier">EC20 网关</span>
+          <span class="volte-badge" id="islandVolte" style="display:none">VoLTE</span>
+        </div>
+        <div class="island-right">
+          <span id="islandSlotTag" style="font-size:12px;"></span>
+          <span class="signal-bars" id="islandBars" hidden>
+            <i></i><i></i><i></i><i></i>
+          </span>
+          <span id="islandTemp" hidden style="font-variant-numeric:tabular-nums;opacity:0.85;">—</span>
+        </div>
+      </div>
+
+      <div class="island-drawer" id="hardwareDetails" inert>
+        <div class="island-metrics">
+          <div class="island-metric"><div class="m-val" id="mRsrp">—</div><div class="m-lbl">RSRP</div></div>
+          <div class="island-metric"><div class="m-val" id="mCsq">—</div><div class="m-lbl">CSQ</div></div>
+          <div class="island-metric"><div class="m-val" id="mVbat">—</div><div class="m-lbl">USB供电</div></div>
+          <div class="island-metric"><div class="m-val" id="mLatency">—</div><div class="m-lbl">延迟</div></div>
+        </div>
+
+        <div class="island-sparkline">
+          <div>
+            <div style="font-size:14px;font-weight:600" id="mBand">—</div>
+            <div style="font-size:13px;color:var(--text-muted);line-height:1.5" id="mHostInfo">—</div>
+          </div>
+          <svg id="rsrpSparkline" width="108" height="30" viewBox="0 0 108 30"></svg>
+        </div>
+
+        <div class="island-quick-toggles">
+          <div class="island-toggle-row">
+            <span>4G 射频</span>
+            <apple-switch size="sm" data-setting="radio_enabled"></apple-switch>
+          </div>
+          <div class="island-toggle-row">
+            <span>通话录音</span>
+            <apple-switch size="sm" data-setting="auto_record_calls"></apple-switch>
+          </div>
+          <div class="island-toggle-row">
+            <span>陌生来电拦截</span>
+            <apple-switch size="sm" data-setting="block_unknown_calls" accent="blue"></apple-switch>
+          </div>
+        </div>
+
+        <div class="island-sim-actions">
+          <button class="island-sim-btn" id="btnIslandRefresh" style="width:100%;">刷新硬件状态</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MAIN SHELL -->
+  <main class="app-shell">
+
+    <!-- ==================== TAB 1: DIALER (拨号) ==================== -->
+    <section class="view active" id="view-dialer">
+      <div class="page-header">
+        <h1 class="page-title">拨号</h1>
+      </div>
+
+      <div class="vip-strip" id="vipStrip"></div>
+
+      <div class="dial-display-card">
+        <div class="dial-number sensitive-val" id="dialNumberDisplay"></div>
+        <button id="saveDialContact" class="dial-match" hidden>添加号码</button>
+        <div class="dial-match" id="dialMatchHint"></div>
+      </div>
+
+      <div class="keypad-grid" id="keypadGrid">
+        <button class="dial-key" data-key="1"><span class="k-num">1</span><span class="k-sub">&nbsp;</span></button>
+        <button class="dial-key" data-key="2"><span class="k-num">2</span><span class="k-sub">ABC</span></button>
+        <button class="dial-key" data-key="3"><span class="k-num">3</span><span class="k-sub">DEF</span></button>
+        <button class="dial-key" data-key="4"><span class="k-num">4</span><span class="k-sub">GHI</span></button>
+        <button class="dial-key" data-key="5"><span class="k-num">5</span><span class="k-sub">JKL</span></button>
+        <button class="dial-key" data-key="6"><span class="k-num">6</span><span class="k-sub">MNO</span></button>
+        <button class="dial-key" data-key="7"><span class="k-num">7</span><span class="k-sub">PQRS</span></button>
+        <button class="dial-key" data-key="8"><span class="k-num">8</span><span class="k-sub">TUV</span></button>
+        <button class="dial-key" data-key="9"><span class="k-num">9</span><span class="k-sub">WXYZ</span></button>
+        <button class="dial-key" data-key="*"><span class="k-num">*</span><span class="k-sub">&nbsp;</span></button>
+        <button class="dial-key" data-key="0"><span class="k-num">0</span><span class="k-sub">+</span></button>
+        <button class="dial-key" data-key="#"><span class="k-num">#</span><span class="k-sub">&nbsp;</span></button>
+      </div>
+
+      <div class="dial-actions">
+        <button class="icon-round-btn" id="btnPasteDial" title="粘贴">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <div class="dial-call-adaptive" id="dialCallButtonsWrap"></div>
+        <button class="icon-round-btn" id="btnBackspace" title="退格">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z"/><line x1="18" y1="9" x2="12" y2="15"/><line x1="12" y1="9" x2="18" y2="15"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: SMS (信息) ==================== -->
+    <section class="view" id="view-sms">
+      <div class="page-header">
+        <h1 class="page-title">信息</h1>
+        <div style="display:flex;gap:7px;">
+          <button class="glass-pill-btn sm" id="btnSmsBatchToggle">选择</button>
+          <button class="glass-pill-btn sm" id="btnQuickQuery10086" title="填写 10086 流量查询短信">查流量</button>
+          <button class="glass-pill-btn sm primary" id="btnNewSms" aria-label="新建信息" title="新建信息"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-8M18 3a2 2 0 0 1 3 3l-9 9-4 1 1-4Z"/></svg></button>
+        </div>
+      </div>
+
+      <div class="glass-card otp-radar-card" id="otpRadarSection" hidden>
+        <div class="otp-radar-head" id="otpRadarToggle" aria-expanded="true" aria-controls="otpRadarList" role="button" tabindex="0">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:13.5px;font-weight:600;">验证码</span>
+            <span class="otp-count-pill" id="otpCountPill">0</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="disclosure" aria-hidden="true"></span>
+          </div>
+        </div>
+        <div id="otpRadarList"></div>
+      </div>
+
+      <div class="native-search"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6"/></svg><input class="glass-input" id="smsSearchInput" type="search" aria-label="搜索号码或内容" placeholder="搜索号码或内容" /></div>
+      <div class="sms-list" id="smsConversationList"></div>
+    </section>
+
+    <!-- ==================== TAB 3: HISTORY / RECORDINGS / CONTACTS (记录) ==================== -->
+    <section class="view" id="view-history">
+      <div class="page-header">
+        <h1 class="page-title" id="historyTitle">最近通话</h1>
+        <div style="display:flex;gap:7px;">
+          <button class="glass-pill-btn sm" id="btnHistoryBatchToggle">选择</button>
+          <button class="glass-pill-btn sm blue" id="btnAddContact" aria-label="添加联系人" title="添加联系人"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M4 12h16"/></svg></button>
+        </div>
+      </div>
+
+      <div class="segmented-pill" id="historyFilterBar">
+        <button class="seg-btn active" data-filter="all">全部</button>
+        <button class="seg-btn" data-filter="missed">未接</button>
+        <button class="seg-btn" data-filter="recordings">录音</button>
+        <button class="seg-btn" data-filter="contacts">通讯录</button>
+      </div>
+
+      <div id="historyListContainer"></div>
+    </section>
+
+    <!-- ==================== TAB 4: APPLE iOS CATEGORIZED SETTINGS (设置) ==================== -->
+    <section class="view" id="view-settings">
+
+      <!-- ROOT CATEGORY MENU -->
+      <div class="settings-subpage active" id="settings-root">
+        <div class="page-header">
+          <h1 class="page-title">设置</h1>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button class="glass-pill-btn sm" id="btnSettingsRefresh" aria-label="刷新" title="刷新"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10A8 8 0 1 0 19 17M20 4v6h-6"/></svg></button>
+            <button class="glass-pill-btn sm blue" id="btnSettingsRedetect">检测设备</button>
+          </div>
+        </div>
+
+        <div class="native-search"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6"/></svg><input type="search" id="settingsSearch" class="glass-input" placeholder="搜索设置" aria-label="搜索设置" /></div>
+        <div id="settingMatches" class="settings-group glass-card" hidden></div>
+        <!-- Group 1: Unified Data & Network Hub -->
+        <div class="glass-card settings-group">
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-network">
+            <div class="ios-icon ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></div>
+            <div class="menu-text"><div class="menu-title">数据与通信连接</div></div>
+            <span class="menu-badge" id="badgeNetworkHub"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        </div>
+
+        <!-- Group 2: Hardware, Software, Privacy -->
+        <div class="glass-card settings-group">
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-hardware">
+            <div class="ios-icon ic-orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></svg></div>
+            <div class="menu-text"><div class="menu-title">硬件设置</div></div>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-software">
+            <div class="ios-icon ic-indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+            <div class="menu-text"><div class="menu-title">软件与自动化</div></div>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-privacy">
+            <div class="ios-icon ic-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+            <div class="menu-text"><div class="menu-title">隐私与安全</div></div>
+            <span class="menu-badge" id="badgePrivacy"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        </div>
+
+        <!-- Group 3: Appearance/Other, Logs, About -->
+        <div class="glass-card settings-group">
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-appearance">
+            <div class="ios-icon ic-pink"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/></svg></div>
+            <div class="menu-text"><div class="menu-title">外观与数据备份</div></div>
+            <span class="menu-badge" id="badgeTheme"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-logs">
+            <div class="ios-icon ic-dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+            <div class="menu-text"><div class="menu-title">日志与 AT 终端</div></div>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-about">
+            <div class="ios-icon ic-slate"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></div>
+            <div class="menu-text"><div class="menu-title">关于本机</div></div>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEVEL-2 HUB: 数据与通信连接 (统一导流: 蜂窝 / 多卡 / eSIM / 热点USB / 软路由) -->
+      <div class="settings-subpage" id="sub-network">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">数据与通信连接</span>
+          <button class="glass-pill-btn sm" data-redetect-hw>重检</button>
+        </div>
+
+        <div class="section-label"><span>蜂窝与 SIM</span></div>
+        <div class="glass-card settings-group">
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-cellular">
+            <div class="ios-icon ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg></div>
+            <div class="menu-text"><div class="menu-title">4G 蜂窝与移动数据</div></div>
+            <span class="menu-badge" id="badgeCellular"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-multisim" data-requires-cap="multi_sim_mux">
+            <div class="ios-icon ic-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 12h6"/><path d="M9 16h6"/><path d="M9 8h2"/></svg></div>
+            <div class="menu-text"><div class="menu-title">SIM 卡管理</div></div>
+            <span class="menu-badge" id="badgeMultisim"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-esim" data-requires-cap="esim">
+            <div class="ios-icon ic-purple"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="16" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M12 4v2"/><path d="M12 18v2"/></svg></div>
+            <div class="menu-text"><div class="menu-title">eSIM 管理</div></div>
+            <span class="menu-badge" id="badgeEsim"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        </div>
+
+        <div class="section-label"><span>共享与软路由</span></div>
+        <div class="glass-card settings-group">
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-hotspot">
+            <div class="ios-icon ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M8.56 2.75c4.37 6.03 6.02 9.42 8.03 17.72"/></svg></div>
+            <div class="menu-text"><div class="menu-title">热点与 USB 共享</div></div>
+            <span class="menu-badge" id="badgeHotspot"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-softrouter" data-requires-cap="soft_router">
+            <div class="ios-icon ic-indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M6 17h.01"/><path d="M10 17h.01"/><path d="M16 14V6"/><path d="M12 9l4-4 4 4"/></svg></div>
+            <div class="menu-text"><div class="menu-title">软路由与旁路由中心</div></div>
+            <span class="menu-badge" id="badgeSoftRouter"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-netdiag">
+            <div class="ios-icon ic-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+            <div class="menu-text"><div class="menu-title">网络、信号与以太网检测</div></div>
+            <span class="menu-badge" id="badgeNetDiag"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEVEL-3: 网络、信号与以太网体检中心 -->
+      <div class="settings-subpage" id="sub-netdiag">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">网络诊断</span>
+          <button class="glass-pill-btn sm primary" id="btnRunHealthCheck">开始检测</button>
+        </div>
+
+        <div class="section-label"><span>互联网与本机 AGH DNS</span></div>
+        <div class="glass-card settings-group" id="diagInternetCard">
+          <div class="setting-row" style="color:var(--text-muted);font-size:13px;">点击右上角「开始检测」检查网络连接</div>
+        </div>
+
+        <div class="section-label"><span>4G 蜂窝信号与 APN 状态</span></div>
+        <div class="glass-card settings-group" id="diagSignalCard">
+          <div class="setting-row" style="color:var(--text-muted);font-size:13px;">等待检测...</div>
+        </div>
+
+        <div class="section-label"><span>RJ45 以太网链路检测</span></div>
+        <div class="glass-card settings-group" id="diagEthernetCard">
+          <div class="setting-row" style="color:var(--text-muted);font-size:13px;">等待检测...</div>
+        </div>
+      </div>
+
+      <!-- LEVEL-3 HUB: 软路由与旁路由中心 (5大专业分类) -->
+      <div class="settings-subpage" id="sub-softrouter">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">软路由与旁路由</span>
+          <a class="glass-pill-btn sm primary" href="/agh/" target="_blank" style="text-decoration:none;">AGH 管理页面</a>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-sr-gateway">
+            <div class="ios-icon ic-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="14" width="20" height="6" rx="2"/><path d="M7 14V7"/><path d="M17 14V5"/></svg></div>
+            <div class="menu-text"><div class="menu-title">旁路由设置</div></div>
+            <span class="menu-badge" id="badgeSrRole"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-sr-dns">
+            <div class="ios-icon ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></div>
+            <div class="menu-text"><div class="menu-title">DNS 与 AdGuard Home</div></div>
+            <span class="menu-badge" id="badgeSrDns"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-sr-vpn">
+            <div class="ios-icon ic-purple"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></div>
+            <div class="menu-text"><div class="menu-title">远程代理与 VPN 组网</div></div>
+            <span class="menu-badge" id="badgeSrVpn"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-sr-firewall">
+            <div class="ios-icon ic-orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+            <div class="menu-text"><div class="menu-title">防火墙、端口转发与 QoS</div></div>
+            <span class="menu-badge" id="badgeSrFw"></span>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+          <div class="settings-menu-row" role="button" tabindex="0" data-open-sub="sub-sr-tools">
+            <div class="ios-icon ic-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+            <div class="menu-text"><div class="menu-title">工具箱（DDNS / WOL / 诊断）</div></div>
+            <svg class="menu-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEVEL-4A: 旁路由设置 -->
+      <div class="settings-subpage" id="sub-sr-gateway">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">旁路由设置</span>
+          <span style="width:62px;"></span>
+        </div>
+        <div class="glass-card settings-group">
+          <div class="setting-row">
+            <div class="setting-title">路由角色</div>
+            <select class="glass-input" data-select="sr_role" style="width:auto;padding:7px 10px;">
+              <option value="side_router">旁路由（LAN 透明网关）</option>
+              <option value="main_router">主路由（4G 直出）</option>
+              <option value="ap_bridge">纯 AP 桥接</option>
+            </select>
+          </div>
+          <div class="setting-row"><div class="setting-title">SNAT 伪装（免主路由配静态路由）</div><apple-switch data-setting="sr_snat_masquerade"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">DHCP 服务器</div><apple-switch data-setting="sr_dhcp_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">强制接管局域网 DHCP 广播</div><apple-switch data-setting="sr_dhcp_force" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">宽带断网自动切 4G 兜底（MWAN3）</div><apple-switch data-setting="sr_wan_failover_4g"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">IPv6 / NAT6 透传</div><apple-switch data-setting="sr_ipv6_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">IPv6 防分流泄露守护</div><apple-switch data-setting="sr_ipv6_leak_guard"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">UPnP / NAT-PMP 自动映射</div><apple-switch data-setting="sr_upnp_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">TCP BBR 拥塞控制加速</div><apple-switch data-setting="sr_bbr_accel"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">Flow Offloading 转发硬件加速</div><apple-switch data-setting="sr_flow_offload"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">MTU / MSS 钳制优化</div><apple-switch data-setting="sr_mss_clamping"></apple-switch></div>
+          <div class="setting-row" style="gap:8px;">
+            <div class="inline-field"><label for="srLanIp">本机 LAN 地址</label><input class="glass-input" id="srLanIp" placeholder="本机 LAN IP" /></div>
+            <div class="inline-field"><label for="srGwIp">上级网关</label><input class="glass-input" id="srGwIp" placeholder="上级主路由网关" /></div>
+            <button class="glass-pill-btn sm primary" id="btnSaveSrIp">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEVEL-4B: DNS 与 AdGuard Home（一键构架 + 端口展示 + 管理页面 直达） -->
+      <div class="settings-subpage" id="sub-sr-dns">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">AdGuard Home</span>
+          <a class="glass-pill-btn sm primary" href="/agh/" target="_blank" style="text-decoration:none;">打开管理页面</a>
+        </div>
+
+        <!-- AGH 一键构架与端口状态卡 -->
+        <div class="glass-card" style="padding:14px 15px;display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div>
+              <div style="font-size:15px;font-weight:600;">AdGuard Home</div>
+              <div style="font-size:12px;color:var(--text-muted);" id="aghStatsSummary">—</div>
+            </div>
+            <span class="dir-tag in" id="aghStatusTag">—</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;" id="aghPortsBox"></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button class="glass-pill-btn sm primary" id="btnAghDeploy">安装 AdGuard Home</button>
+            <a class="glass-pill-btn sm blue" href="/agh/" target="_blank" style="text-decoration:none;">打开 AGH 管理页面</a>
+            <button class="glass-pill-btn sm" id="btnAghRestart">重载配置并重启</button>
+            <button class="glass-pill-btn sm" data-sr-action="flush_dns">清空 DNS 缓存</button>
+          </div>
+        </div>
+
+        <div class="section-label"><span>本机 DNS 接管与过滤</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">DNS 走本机 AGH（127.0.0.1:53）</div><apple-switch data-setting="agh_use_local_dns"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">重定向局域网 DNS 请求</div><apple-switch data-setting="agh_hijack_53" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">AdGuard 全局广告过滤</div><apple-switch data-setting="agh_protection_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">恶意域名与钓鱼防护</div><apple-switch data-setting="agh_safebrowsing"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">DoH / DoT 加密上游解析</div><apple-switch data-setting="sr_dns_doh_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">分区解析域名</div><apple-switch data-setting="sr_dns_split_cn"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">EDNS Client Subnet（就近 CDN）</div><apple-switch data-setting="agh_edns_cs"></apple-switch></div>
+          <div class="setting-row" style="gap:8px;">
+            <input class="glass-input" id="srDnsUpstream" placeholder="上游 DoH 地址" />
+            <button class="glass-pill-btn sm primary" id="btnSaveDns">应用</button>
+          </div>
+        </div>
+
+        <div class="section-label"><span>DNS 重写</span><button class="glass-pill-btn sm" id="btnAddDnsRewrite">+ 添加</button></div>
+        <div class="glass-card settings-group" id="dnsRewritesList"></div>
+      </div>
+
+      <!-- LEVEL-4C: 远程代理与 VPN -->
+      <div class="settings-subpage" id="sub-sr-vpn">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">远程代理与 VPN</span>
+          <button class="glass-pill-btn sm blue" data-sr-action="test_vpn">检测隧道</button>
+        </div>
+
+        <div class="section-label"><span>透明代理</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">启用局域网透明代理</div><apple-switch data-setting="sr_proxy_enabled" accent="blue"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">代理内核</div>
+            <select class="glass-input" data-select="sr_proxy_core" style="width:auto;padding:7px 10px;">
+              <option value="mihomo">Mihomo (Clash Meta)</option>
+              <option value="singbox">Sing-box</option>
+              <option value="xray">Xray-core</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">分流策略</div>
+            <select class="glass-input" data-select="sr_proxy_mode" style="width:auto;padding:7px 10px;">
+              <option value="rule">规则分流</option>
+              <option value="global">全局代理</option>
+              <option value="direct">直连</option>
+            </select>
+          </div>
+          <div class="setting-row"><div class="setting-title">TUN 全局透明接管</div><apple-switch data-setting="sr_proxy_tun"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">Fake-IP 极速解析</div><apple-switch data-setting="sr_proxy_fakeip"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">绕过中国大陆 IP（GeoIP）</div><apple-switch data-setting="sr_proxy_bypass_cn"></apple-switch></div>
+          <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <input class="glass-input" id="srProxySub" type="password" autocomplete="off" placeholder="订阅链接 URL（局域网共享代理端口 :7890）" />
+            <div style="display:flex;gap:8px;">
+              <button class="glass-pill-btn sm" style="flex:1;" id="btnSaveSub">保存订阅</button>
+              <button class="glass-pill-btn sm primary" style="flex:1;" data-sr-action="update_sub">更新节点</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label"><span>异地组网 VPN 全家桶</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">WireGuard VPN（:51820）</div><apple-switch data-setting="sr_wireguard_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">Tailscale 异地零配置组网</div><apple-switch data-setting="sr_tailscale_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">Tailscale 出口节点（Exit Node）</div><apple-switch data-setting="sr_tailscale_exit_node"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">Tailscale 广播局域网子网路由</div><apple-switch data-setting="sr_tailscale_subnet"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">ZeroTier 虚拟局域网</div><apple-switch data-setting="sr_zerotier_enabled"></apple-switch></div>
+          <div class="setting-row" style="gap:8px;">
+            <input class="glass-input" id="srZeroTierId" placeholder="ZeroTier Network ID" style="font-family:monospace;" />
+            <button class="glass-pill-btn sm" id="btnSaveZt">保存</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LEVEL-4D: 防火墙、端口转发与 QoS -->
+      <div class="settings-subpage" id="sub-sr-firewall">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">防火墙与端口转发</span>
+          <button class="glass-pill-btn sm primary" id="btnAddPortFwd">+ 转发</button>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">FullCone NAT（NAT1 游戏联机加速）</div><apple-switch data-setting="sr_fullcone_nat"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">SYN Flood 攻击防御</div><apple-switch data-setting="sr_syn_flood_protect"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">禁止外网 Ping（丢弃 WAN ICMP）</div><apple-switch data-setting="sr_drop_wan_ping" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">流量控制（QoS）</div><apple-switch data-setting="sr_qos_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">DMZ 暴露主机</div><apple-switch data-setting="sr_dmz_enabled" accent="red"></apple-switch></div>
+        </div>
+
+        <div class="section-label"><span>端口转发规则</span></div>
+        <div class="glass-card settings-group" id="portForwardsList"></div>
+      </div>
+
+      <!-- LEVEL-4E: 网络工具（DDNS / WOL / 诊断） -->
+      <div class="settings-subpage" id="sub-sr-tools">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">网络工具</span>
+          <span style="width:62px;"></span>
+        </div>
+
+        <div class="section-label"><span>动态域名 DDNS</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">启用 DDNS 动态解析</div><apple-switch data-setting="sr_ddns_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">IPv6 双栈解析同步</div><apple-switch data-setting="sr_ddns_ipv6"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">服务商</div>
+            <select class="glass-input" data-select="sr_ddns_provider" style="width:auto;padding:7px 10px;">
+              <option value="cloudflare">Cloudflare</option>
+              <option value="aliyun">阿里云 DNS</option>
+              <option value="dnspod">腾讯云 DNSPod</option>
+            </select>
+          </div>
+          <div class="setting-row" style="gap:8px;">
+            <input class="glass-input" id="srDdnsDomain" placeholder="域名" />
+            <button class="glass-pill-btn sm blue" id="btnSyncDdns">同步</button>
+          </div>
+        </div>
+
+        <div class="section-label"><span>局域网远程开机（WOL）</span><button class="glass-pill-btn sm" id="btnAddWol">+ 主机</button></div>
+        <div class="glass-card settings-group" id="wolDevicesList"></div>
+
+        <div class="section-label"><span>网络诊断实验室</span></div>
+        <div class="glass-card" style="padding:12px;display:flex;flex-direction:column;gap:8px;">
+          <input class="glass-input" id="diagTargetInput" placeholder="域名或 IP（如 223.5.5.5 / nas.lan）" />
+          <div style="display:flex;gap:6px;">
+            <button class="glass-pill-btn sm primary" style="flex:1;" data-diag="dns">AGH 解析测</button>
+            <button class="glass-pill-btn sm blue" style="flex:1;" data-diag="ping">Ping 延迟</button>
+            <button class="glass-pill-btn sm" style="flex:1;" data-diag="ip">双线出口 IP</button>
+          </div>
+          <div class="probe-log-box" id="diagOutputBox" hidden></div>
+        </div>
+      </div>
+
+      <!-- SUBPAGE 1: 数据与通信连接 -> 4G 蜂窝 -->
+      <div class="settings-subpage" id="sub-cellular">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">蜂窝数据</span>
+          <span style="width:62px;"></span>
+        </div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">4G 射频总开关</div><apple-switch data-setting="radio_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">VoLTE 高清语音</div><apple-switch data-setting="volte_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">锁定纯 4G（LTE Only）</div><apple-switch data-setting="lte_only"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">蜂窝移动数据</div><apple-switch data-setting="data_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">数据漫游</div><apple-switch data-setting="roaming_enabled" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">掉卡自动重连</div><apple-switch data-setting="sim_auto_recover"></apple-switch></div>
+        </div>
+        <div class="section-label"><span>APN 接入点</span><span id="apnResolvedBadge" style="font-family:monospace;">cmnet</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">APN 接入点自适应</div><apple-switch data-setting="apn_auto"></apple-switch></div>
+          <div class="setting-row" id="apnManualRow" style="gap:8px;">
+            <input class="glass-input" id="apnInput" placeholder="cmnet / 3gnet / ctnet" />
+            <button class="glass-pill-btn sm primary" id="btnSaveApn">应用</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUBPAGE 2: SIM 卡管理 -->
+      <div class="settings-subpage" id="sub-multisim">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">SIM 卡管理</span>
+          <span style="width:62px;"></span>
+        </div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">多卡选择</div><apple-switch data-setting="multi_sim_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">脱网自动切备用卡</div><apple-switch data-setting="sim_failover_auto"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">待机模式</div>
+            <select class="glass-input" data-select="multi_sim_mode" style="width:auto;padding:7px 10px;">
+              <option value="single">单卡模式</option>
+              <option value="standby_failover">主备自动热切换</option>
+              <option value="dual_standby">多卡多待（MUX扩展）</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">默认拨号卡槽</div>
+            <select class="glass-input" data-select="default_voice_slot" data-type="int" style="width:auto;padding:7px 10px;max-width:190px;">
+              <option value="0">拨号时选择</option>
+              <option value="1">SIM 1</option>
+              <option value="2">SIM 2 (扩展)</option>
+              <option value="3">eSIM 槽</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">默认短信卡槽</div>
+            <select class="glass-input" data-select="default_sms_slot" data-type="int" style="width:auto;padding:7px 10px;">
+              <option value="1">SIM 1</option>
+              <option value="2">SIM 2 (扩展)</option>
+              <option value="3">eSIM 槽</option>
+            </select>
+          </div>
+        </div>
+        <div class="section-label"><span>卡槽状态与切换</span></div>
+        <div class="glass-card settings-group" id="simSlotsContainer"></div>
+      </div>
+
+      <!-- SUBPAGE 3: eSIM 管理（双方案自动检测 + 失败重试/手动切换） -->
+      <div class="settings-subpage" id="sub-esim">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">eSIM 管理</span>
+          <button class="glass-pill-btn sm primary" id="btnAddEsim">+ 写入</button>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">启用 eSIM</div><apple-switch data-setting="esim_enabled"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">检测方式</div>
+            <select class="glass-input" data-select="esim_strategy" style="width:auto;padding:7px 10px;max-width:190px;">
+              <option value="auto">自动检测 (A→B)</option>
+              <option value="module_native">方案 A · 独立模组</option>
+              <option value="card_apdu">方案 B · 实体可写卡</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">当前方案</div>
+            <span class="scheme-pill" id="esimResolvedBadge">—</span>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">切换方案前询问</div>
+            <apple-switch data-setting="esim_auto_fallback_prompt" accent="blue"></apple-switch>
+          </div>
+          <div class="setting-row">
+            <button class="glass-pill-btn sm blue" style="width:100%;" id="btnDetectEsim">检测硬件</button>
+          </div>
+        </div>
+
+        <div class="glass-card" id="esimProbeBox" hidden style="padding:12px;">
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">硬件探测回显</div>
+          <div class="probe-log-box" id="esimProbeLogs"></div>
+        </div>
+
+        <div class="section-label"><span>已写入 eSIM 号码</span></div>
+        <div class="glass-card settings-group" id="esimProfilesList"></div>
+      </div>
+
+      <!-- SUBPAGE 3B: 热点与 USB 共享（独立 PCIe Wi-Fi 7 / 宿主机板载 Wi-Fi / USB / 网页认证 / 黑名单） -->
+      <div class="settings-subpage" id="sub-hotspot">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-prev><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">热点与 USB 共享</span>
+          <a class="glass-pill-btn sm blue" href="/portal/" target="_blank" style="text-decoration:none;">预览认证页</a>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="setting-row">
+            <div class="setting-title">热点设备</div>
+            <select class="glass-input" data-select="hotspot_engine" style="width:auto;padding:7px 10px;max-width:195px;">
+              <option value="external_wifi7">独立 Wi-Fi 7 网卡</option>
+              <option value="host_builtin">板载 Wi-Fi</option>
+              <option value="dual">双网卡并存</option>
+            </select>
+          </div>
+          <div class="setting-row range-row">
+            <div class="range-head"><span>连接设备上限</span><span id="valMaxClients">32 台</span></div>
+            <input type="range" class="glass-range" min="1" max="64" step="1" data-range="hotspot_max_clients" />
+          </div>
+        </div>
+
+        <div class="section-label" data-requires-cap="ext_wifi_module"><span>独立热点网卡</span></div>
+        <div class="glass-card settings-group" data-requires-cap="ext_wifi_module">
+          <div class="setting-row"><div class="setting-title">启用独立热点网卡 (wlan1)</div><apple-switch data-setting="ext_wifi_enabled"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">无线标准</div>
+            <select class="glass-input" data-select="ext_wifi_standard" style="width:auto;padding:7px 10px;">
+              <option value="wifi7">Wi-Fi 7 (802.11be)</option>
+              <option value="wifi6e">Wi-Fi 6E (6GHz)</option>
+              <option value="wifi6">Wi-Fi 6 (802.11ax)</option>
+              <option value="wifi5">Wi-Fi 5 (802.11ac)</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">频段 / 频宽</div>
+            <div style="display:flex;gap:6px;">
+              <select class="glass-input" data-select="ext_wifi_band" style="width:auto;padding:6px 8px;font-size:12.5px;">
+                <option value="tri_band">三频</option>
+                <option value="dual_band">双频</option>
+                <option value="5g">5GHz</option>
+                <option value="6g">6GHz</option>
+              </select>
+              <select class="glass-input" data-select="ext_wifi_bandwidth" style="width:auto;padding:6px 8px;font-size:12.5px;">
+                <option value="320MHz">320MHz</option>
+                <option value="160MHz">160MHz</option>
+                <option value="80MHz">80MHz</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row"><div class="setting-title">MLO 多链路聚合（Wi-Fi 7）</div><apple-switch data-setting="ext_wifi_mlo"></apple-switch></div>
+          <div class="setting-row" style="gap:8px;">
+            <div class="inline-field"><label for="extSsidInput">热点名称</label><input class="glass-input" id="extSsidInput" placeholder="Wi-Fi 7 SSID" /></div>
+            <div class="inline-field"><label for="extPwdInput">热点密码</label><input type="password" autocomplete="new-password" class="glass-input" id="extPwdInput" placeholder="密码" /><button type="button" class="reveal" aria-controls="extPwdInput" aria-pressed="false">显示</button></div>
+            <button class="glass-pill-btn sm primary" id="btnSaveExtWifi">保存</button>
+          </div>
+        </div>
+
+        <div class="section-label"><span>板载 Wi-Fi</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">启用板载无线热点</div><apple-switch data-setting="host_ap_enabled"></apple-switch></div>
+          <div class="setting-row" style="gap:8px;">
+            <div class="inline-field"><label for="hostSsidInput">热点名称</label><input class="glass-input" id="hostSsidInput" placeholder="板载 Wi-Fi SSID" /></div>
+            <div class="inline-field"><label for="hostPwdInput">热点密码</label><input type="password" autocomplete="new-password" class="glass-input" id="hostPwdInput" placeholder="密码" /><button type="button" class="reveal" aria-controls="hostPwdInput" aria-pressed="false">显示</button></div>
+            <button class="glass-pill-btn sm primary" id="btnSaveHostWifi">保存</button>
+          </div>
+        </div>
+
+        <div class="section-label" data-requires-cap="usb_tethering"><span>USB 共享网络</span></div>
+        <div class="glass-card settings-group" data-requires-cap="usb_tethering">
+          <div class="setting-row"><div class="setting-title">启用 USB 共享网络</div><apple-switch data-setting="usb_tether_enabled"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">USB 网卡协议</div>
+            <select class="glass-input" data-select="usb_tether_proto" style="width:auto;padding:7px 10px;">
+              <option value="ecm">ECM (macOS / Linux)</option>
+              <option value="rndis">RNDIS (Windows)</option>
+              <option value="ncm">NCM (高速)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="section-label"><span>联网网页验证（Captive Portal）</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">开启联网网页验证</div><apple-switch data-setting="captive_portal_enabled" accent="blue"></apple-switch></div>
+          <div class="setting-row" style="gap:8px;">
+            <div class="inline-field"><label for="portalTitleInput">认证页标题</label><input class="glass-input" id="portalTitleInput" placeholder="认证页标题" /></div>
+            <div class="inline-field"><label for="portalPassInput">访问口令（留空免密）</label><input type="password" autocomplete="new-password" class="glass-input" id="portalPassInput" placeholder="口令(留空免密)" /><button type="button" class="reveal" aria-controls="portalPassInput" aria-pressed="false">显示</button></div>
+            <button class="glass-pill-btn sm primary" id="btnSavePortal">保存</button>
+          </div>
+          <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="font-size:12px;color:var(--text-muted);display:flex;justify-content:space-between;">
+              <span>认证页文件（ZIP）</span>
+              <strong id="portalCustomState">—</strong>
+            </div>
+            <div style="display:flex;gap:8px;">
+              <label class="glass-pill-btn sm blue" style="flex:1;cursor:pointer;">
+                上传网页 ZIP 包
+                <input type="file" id="portalZipInput" accept=".zip" hidden />
+              </label>
+              <button class="glass-pill-btn sm" style="flex:1;" id="btnResetPortal">恢复默认页</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label"><span>已接入终端</span></div>
+        <div class="glass-card settings-group" id="hotspotClientsList"></div>
+
+        <div class="section-label">
+          <span>热点设备 MAC 黑名单</span>
+          <div style="display:flex;gap:6px;">
+            <button class="glass-pill-btn sm" id="btnHotspotBlBatch">批量</button>
+            <button class="glass-pill-btn sm primary" id="btnAddHotspotBl">+ 拉黑 MAC</button>
+          </div>
+        </div>
+        <div class="glass-card settings-group" id="hotspotBlacklistList"></div>
+      </div>
+
+      <!-- SUBPAGE 4: 硬件设置 (Linux 主机 + 多路 EC20 + RJ45) -->
+      <div class="settings-subpage" id="sub-hardware">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-root><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">硬件设置</span>
+          <button class="glass-pill-btn sm blue" data-redetect-hw>重检</button>
+        </div>
+
+        <div class="section-label"><span>硬件外设探测状态</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row" style="flex-wrap:wrap;gap:6px;" id="hwCapBadges"></div>
+          <div class="setting-row">
+            <div class="setting-title">显示未检测到的设备选项</div>
+            <apple-switch data-setting="hw_show_undetected" accent="blue"></apple-switch>
+          </div>
+          <div class="setting-row" style="gap:6px;">
+            <button class="glass-pill-btn sm blue" style="flex:1;" data-redetect-hw>重新检测外设</button>
+            <button class="glass-pill-btn sm" style="flex:1;" data-refresh-all>刷新状态</button>
+          </div>
+        </div>
+
+        <div class="section-label"><span>USB 接入的 EC20 模组阵列</span><button class="glass-pill-btn sm" data-hw-action="scan_usb_modems">扫描串口</button></div>
+        <div class="glass-card settings-group" id="usbModemArrayList"></div>
+
+        <div class="section-label"><span>EC20 USB 驱动与语音通道</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row">
+            <div class="setting-title">USB 网卡拨号驱动</div>
+            <select class="glass-input" data-select="ec20_usb_driver" style="width:auto;padding:7px 10px;">
+              <option value="qmi">QMI (高吞吐)</option>
+              <option value="ecm">ECM (Linux 免驱)</option>
+              <option value="mbim">MBIM</option>
+              <option value="rndis">RNDIS</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">语音硬件通道</div>
+            <select class="glass-input" data-select="ec20_audio_mode" style="width:auto;padding:7px 10px;">
+              <option value="usb_uac">USB UAC 音频 (QPCMV)</option>
+              <option value="alsa_direct">ALSA 声卡直通</option>
+            </select>
+          </div>
+          <div class="setting-row"><div class="setting-title">16kHz 宽带高清语音</div><apple-switch data-setting="wideband_16k"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">硬件回声消除（QEEC）</div><apple-switch data-setting="hw_echo_cancel"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">模组低功耗休眠（QSCLK）</div><apple-switch data-setting="ec20_sleep_mode"></apple-switch></div>
+          <div class="setting-row range-row">
+            <div class="range-head"><span>听筒增益</span><span id="valSpeakerGain">4 / 5</span></div>
+            <input type="range" class="glass-range" min="0" max="5" step="1" data-range="speaker_gain" />
+          </div>
+          <div class="setting-row range-row">
+            <div class="range-head"><span>麦克风增益</span><span id="valMicGain">3 / 5</span></div>
+            <input type="range" class="glass-range" min="0" max="5" step="1" data-range="mic_gain" />
+          </div>
+        </div>
+
+        <div class="section-label"><span>主机与以太网</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row">
+            <div class="setting-title">主机系统</div>
+            <select class="glass-input" data-select="host_linux_distro" style="width:auto;padding:7px 10px;">
+              <option value="ubuntu_debian">Ubuntu / Debian</option>
+              <option value="armbian">Armbian (香橙派/树莓派)</option>
+              <option value="openwrt">OpenWrt / iStoreOS</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">网络管理方式</div>
+            <select class="glass-input" data-select="host_net_backend" style="width:auto;padding:7px 10px;">
+              <option value="netplan">Netplan (Ubuntu)</option>
+              <option value="systemd_networkd">systemd-networkd (Debian)</option>
+              <option value="networkmanager">NetworkManager</option>
+              <option value="ifupdown">ifupdown (/etc/network)</option>
+            </select>
+          </div>
+          <div class="setting-row"><div class="setting-title">停用系统 DNS 服务以释放端口 53</div><apple-switch data-setting="host_release_port53"></apple-switch></div>
+          <div class="setting-row">
+            <div class="setting-title">散热风扇策略</div>
+            <select class="glass-input" data-select="host_fan_mode" style="width:auto;padding:7px 10px;">
+              <option value="silent">静音温控</option>
+              <option value="balanced">均衡模式</option>
+              <option value="performance">全速散热</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div class="setting-title">CPU 调频策略</div>
+            <select class="glass-input" data-select="host_cpu_governor" style="width:auto;padding:7px 10px;">
+              <option value="powersave">节能 (powersave)</option>
+              <option value="ondemand">按需 (ondemand)</option>
+              <option value="performance">满血 (performance)</option>
+            </select>
+          </div>
+          <div class="setting-row"><div class="setting-title">USB Hub 掉线自动断电复位</div><apple-switch data-setting="host_usb_watchdog"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">网卡多队列与硬件卸载</div><apple-switch data-setting="host_nic_offload"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">主机面板 LED 状态灯</div><apple-switch data-setting="host_led_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">每日凌晨 4:00 软维护</div><apple-switch data-setting="daily_soft_reboot"></apple-switch></div>
+          <div class="setting-row range-row">
+            <div class="range-head"><span>音频缓冲队列</span><span id="valJitter">60 ms</span></div>
+            <input type="range" class="glass-range" min="40" max="160" step="20" data-range="jitter_buffer_ms" />
+          </div>
+          <div class="setting-row range-row">
+            <div class="range-head"><span>主机高温告警阈值</span><span id="valHostTempWarn">70 °C</span></div>
+            <input type="range" class="glass-range" min="55" max="85" step="5" data-range="host_temp_warn_c" />
+          </div>
+        </div>
+
+        <div class="section-label"><span>RJ45 有线网口管理（WAN / LAN / 桥接）</span></div>
+        <div class="glass-card settings-group" id="ethernetNicsList"></div>
+
+        <div class="section-label"><span>主机运维与固件升级</span></div>
+        <div class="glass-card settings-group" style="padding:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <label class="glass-pill-btn sm primary" style="cursor:pointer;">
+              上传升级包
+              <input type="file" id="otaFileInput" accept=".bin,.zip,.tar.gz,.img" hidden />
+            </label>
+            <button class="glass-pill-btn sm" data-hw-action="soft_reboot_ec20">重启 EC20</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUBPAGE 5: 软件与自动化 -->
+      <div class="settings-subpage" id="sub-software">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-root><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">软件与自动化</span>
+          <span style="width:62px;"></span>
+        </div>
+
+        <div class="section-label"><span>通话</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">全局自动通话录音</div><apple-switch data-setting="auto_record_calls"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">浏览器软件降噪（AEC/NS）</div><apple-switch data-setting="web_noise_suppress"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">未接来电转语音信箱</div><apple-switch data-setting="voicemail_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">自动接听来电</div><apple-switch data-setting="auto_answer_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">网页来电振铃</div><apple-switch data-setting="web_ringtone_enabled"></apple-switch></div>
+        </div>
+
+        <div class="section-label"><span>短信与推送</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">入库自动清空 SIM 短信</div><apple-switch data-setting="auto_clear_sim_sms"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">置顶验证码</div><apple-switch data-setting="otp_radar_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">副卡周期保号助手</div><apple-switch data-setting="keepalive_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">Webhook 推送</div><apple-switch data-setting="webhook_enabled"></apple-switch></div>
+          <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <input class="glass-input" id="webhookUrlInput" type="password" autocomplete="off" placeholder="Bark / 飞书 / Telegram Webhook URL" />
+            <div style="display:flex;gap:8px;">
+              <button class="glass-pill-btn sm" style="flex:1;" id="btnSaveWebhook">保存</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-label"><span>短信关键词规则</span><button class="glass-pill-btn sm" id="btnAddRule">+ 规则</button></div>
+        <div class="glass-card settings-group" id="smsRulesList"></div>
+      </div>
+
+      <!-- SUBPAGE 6: 隐私与安全 (含黑名单) -->
+      <div class="settings-subpage" id="sub-privacy">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-root><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">隐私与安全</span>
+          <button class="glass-pill-btn sm danger" id="btnLockNow">锁屏</button>
+        </div>
+
+        <div class="section-label"><span>隐私防护</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">全局隐私模糊（防窥）</div><apple-switch data-setting="privacy_global_mask" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">去电隐藏本机号码（CLIR）</div><apple-switch data-setting="clir_hide_caller_id" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">拒接所有陌生来电</div><apple-switch data-setting="block_unknown_calls" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">拦截境外未知来电（+）</div><apple-switch data-setting="block_overseas_calls" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">阅后即焚验证码（60秒）</div><apple-switch data-setting="auto_burn_otp"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">无操作自动锁屏</div><apple-switch data-setting="auto_lock_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">两步验证（TOTP）</div><apple-switch data-setting="totp_enabled"></apple-switch></div>
+          <div class="setting-row">
+            <button class="glass-pill-btn sm danger" style="width:100%;" id="btnLogoutOthers">退出其他设备</button>
+          </div>
+        </div>
+
+        <div class="section-label">
+          <span>黑名单</span>
+          <div style="display:flex;gap:6px;">
+            <button class="glass-pill-btn sm" id="btnBlBatchToggle">批量</button>
+            <button class="glass-pill-btn sm primary" id="btnAddBlacklist">+ 添加</button>
+          </div>
+        </div>
+        <div class="glass-card settings-group" id="blacklistContainer"></div>
+      </div>
+
+      <!-- SUBPAGE 7: 外观与数据备份导出 -->
+      <div class="settings-subpage" id="sub-appearance">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-root><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">外观与数据备份</span>
+          <span style="width:62px;"></span>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">深色模式</div><apple-switch data-setting="dark_mode" accent="blue"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">跟随系统外观</div><apple-switch data-setting="follow_system_theme"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">苹果开关材质拟音</div><apple-switch data-setting="switch_sound_enabled"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">触觉震动反馈</div><apple-switch data-setting="haptic_feedback"></apple-switch></div>
+        </div>
+
+        <div class="section-label"><span>导出数据与设置备份</span></div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">30 天自动清理过期录音</div><apple-switch data-setting="auto_prune_recordings"></apple-switch></div>
+          <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="font-size:12.5px;color:var(--text-muted);display:flex;justify-content:space-between;">
+              <span id="storageSummary">--</span>
+
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <button class="glass-pill-btn sm primary" id="btnExportSettings">导出设置 (JSON)</button>
+              <button class="glass-pill-btn sm blue" id="btnExportData">导出数据 (JSON)</button>
+              <button class="glass-pill-btn sm" id="btnExportFullZip">全量导出 (含录音 ZIP)</button>
+              <label class="glass-pill-btn sm" style="cursor:pointer;">
+                导入恢复设置
+                <input type="file" id="importSettingsInput" accept=".json" hidden />
+              </label>
+              <button class="glass-pill-btn sm" style="grid-column:span 2;" data-hw-action="prune_recordings">立即清理过期录音</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUBPAGE 8: 日志与 AT 终端 -->
+      <div class="settings-subpage" id="sub-logs">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-root><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">日志与 AT 终端</span>
+          <button class="glass-pill-btn sm" id="btnExportLogs">导出</button>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="setting-row"><div class="setting-title">捕获原始 AT 指令</div><apple-switch data-setting="log_raw_at"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">音频丢包遥测日志</div><apple-switch data-setting="log_audio_telemetry"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">日志自动滚屏</div><apple-switch data-setting="log_auto_scroll"></apple-switch></div>
+          <div class="setting-row"><div class="setting-title">日志敏感号码脱敏</div><apple-switch data-setting="log_privacy_mask" accent="blue"></apple-switch></div>
+        </div>
+
+        <div class="glass-card" style="padding:12px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+            <div style="display:flex;gap:5px;">
+              <button class="at-chip log-filter active" data-log-filter="ALL">全部</button>
+              <button class="at-chip log-filter" data-log-filter="AT">AT</button>
+              <button class="at-chip log-filter" data-log-filter="AUDIO">音频</button>
+              <button class="at-chip log-filter" data-log-filter="WARN">告警</button>
+            </div>
+            <button class="at-chip" id="btnClearLogs">清空</button>
+          </div>
+          <div class="log-console" id="logConsole"></div>
+
+          <div style="display:flex;gap:8px;">
+            <input class="glass-input" id="atCmdInput" placeholder="AT+CSQ" style="font-family:monospace;padding:9px 12px;" />
+            <button class="glass-pill-btn primary sm" id="btnSendAt">发送</button>
+          </div>
+          <div class="at-quick-chips">
+            <button class="at-chip" data-at="AT+CSQ">AT+CSQ</button>
+            <button class="at-chip" data-at="AT+QNWINFO">AT+QNWINFO</button>
+            <button class="at-chip" data-at="AT+QDSIM?">AT+QDSIM?</button>
+            <button class="at-chip" data-at='AT+QESIM="list"'>AT+QESIM</button>
+            <button class="at-chip" data-at="AT+QTEMP">AT+QTEMP</button>
+            <button class="at-chip" data-at="ATI">ATI</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUBPAGE 9: 关于与硬件详情 -->
+      <div class="settings-subpage" id="sub-about">
+        <div class="subpage-nav">
+          <button class="back-pill-btn" data-back-root><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>返回</button>
+          <span class="subpage-title">关于本机</span>
+          <span style="width:62px;"></span>
+        </div>
+
+        <div class="glass-card settings-group">
+          <div class="setting-row"><span>作者</span><strong>砂糖橘猫</strong></div>
+          <div class="setting-row"><span>博客</span><a href="https://www.qwq.cool/" target="_blank" rel="noopener noreferrer">www.qwq.cool</a></div>
+          <div class="setting-row"><span>联系邮箱</span><a href="mailto:info@limecn.com">info@limecn.com</a></div>
+        </div>
+        <div class="section-label">设备信息</div>
+        <div class="glass-card settings-group">
+          <div class="setting-row"><span>接入方式</span><strong id="aboutMode">--</strong></div>
+          <div class="setting-row"><span>主机温度与负载</span><strong id="aboutHostInfo" style="font-family:monospace;">--</strong></div>
+          <div class="setting-row"><span>IMEI</span><strong class="sensitive-val" id="hwImei" style="font-family:monospace;">--</strong></div>
+          <div class="setting-row"><span>ICCID</span><strong class="sensitive-val" id="hwIccid" style="font-family:monospace;">--</strong></div>
+          <div class="setting-row"><span>基站 / EC20 固件</span><strong id="hwCellFw" style="font-family:monospace;">--</strong></div>
+        </div>
+
+
+      </div>
+    </section>
+  </main>
+
+  <!-- FLOATING BATCH ACTION BAR (所有列表共用批量操作药丸条) -->
+  <div class="batch-bar" id="batchBar" hidden>
+    <button class="glass-pill-btn sm" id="batchSelectAll">全选</button>
+    <span style="font-size:12.5px;font-weight:700;" id="batchCountLabel">已选 0</span>
+    <div style="display:flex;gap:6px;">
+      <button class="glass-pill-btn sm blue" id="batchMarkReadBtn" hidden>标已读</button>
+      <button class="glass-pill-btn sm danger" id="batchDeleteBtn">删除</button>
+    </div>
+  </div>
+
+  <!-- BOTTOM FLOATING LIQUID GLASS PILL DOCK -->
+  <nav class="dock-wrap" aria-label="主导航">
+    <div class="glass-dock" id="glassDock">
+      <button class="dock-tab active" aria-current="page" data-tab="dialer" data-index="0">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+        <span>拨号</span>
+      </button>
+      <button class="dock-tab" data-tab="sms" data-index="1"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 11c0 4.6-4.3 8-9.5 8-1.1 0-2-.1-3-.4L4 21l1-4.8A7.2 7.2 0 0 1 2.5 11c0-4.5 4.3-8 9.5-8s9.5 3.5 9.5 8Z"/></svg>
+        <span>信息</span>
+        <span class="dock-badge" id="smsUnreadBadge" hidden>0</span>
+      </button>
+      <button class="dock-tab" data-tab="history" data-index="2">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span>最近通话</span>
+      </button>
+      <button class="dock-tab" data-tab="settings" data-index="3">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>设置</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- SMS CHAT SHEET -->
+  <div class="sheet-overlay" id="chatSheet" role="dialog" aria-modal="true" aria-labelledby="chatTitle">
+    <div class="sheet-panel">
+      <div class="sheet-header">
+        <div class="chat-person">
+          <span class="avatar-circle" id="chatAvatar" aria-hidden="true"></span>
+          <div style="font-size:16px;font-weight:700;" id="chatTitle" class="sensitive-val">信息</div>
+          <div style="font-size:11.5px;color:var(--text-muted);" id="chatSub" class="sensitive-val"></div>
+        </div>
+        <div style="display:flex;gap:7px;">
+          <button class="glass-pill-btn sm primary" id="chatCallBtn" aria-label="拨打" title="拨打"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h3l2 5-2.5 2a16 16 0 0 0 6.5 6.5l2-2.5 5 2v3a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg></button>
+          <button class="glass-pill-btn sm danger" id="chatDeleteBtn" aria-label="删除会话" title="删除会话"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/></svg></button>
+          <button class="glass-pill-btn sm" id="chatCloseBtn" aria-label="返回" title="返回"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4l-8 8 8 8"/></svg></button>
+        </div>
+      </div>
+      <div class="chat-messages" id="chatMessages" role="log" aria-label="对话记录"></div>
+      <div class="chat-toolbar">
+        <div class="sim-picker-pills" id="chatSimSelector"></div>
+        <div class="attach-preview-pill" id="chatAttachPreview" hidden>
+          <span id="chatAttachName"></span>
+          <button type="button" id="chatAttachClear" style="border:none;background:none;color:inherit;cursor:pointer;font-weight:600;" aria-label="移除"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </div>
+      </div>
+      <div class="chat-composer">
+        <label class="icon-round-btn" style="width:42px;height:42px;flex-shrink:0;" title="添加附件" role="button" tabindex="0" aria-label="添加附件">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          <input type="file" id="chatAttachInput" hidden />
+        </label>
+        <input class="glass-input" id="chatInput" aria-label="短信内容" placeholder="短信" />
+        <button class="glass-pill-btn primary" id="chatSendBtn" aria-label="发送" title="发送"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENERIC MODAL SHEET -->
+  <div class="sheet-overlay" id="modalSheet" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="sheet-panel" >
+      <div class="sheet-header">
+        <div style="font-size:16px;font-weight:700;" id="modalTitle">新建</div>
+        <button class="glass-pill-btn sm" id="modalCloseBtn">取消</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <!-- eSIM DUAL-MODE FALLBACK CONFIRMATION MODAL -->
+  <div class="login-overlay" id="esimFallbackOverlay" role="alertdialog" aria-modal="true" aria-label="eSIM 操作失败">
+    <div class="glass-card alert-modal">
+      <div style="font-size:17px;font-weight:600;">eSIM 方案执行失败</div>
+      <div style="font-size:13px;color:var(--text-secondary);line-height:1.5;" id="esimFallbackMsg"></div>
+      <div class="probe-log-box" id="esimFallbackLogs"></div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px;">
+        <button class="glass-pill-btn primary" id="btnEsimRetry">重试当前方案</button>
+        <button class="glass-pill-btn blue" id="btnEsimSwitchAlt">尝试其他方案</button>
+        <button class="glass-pill-btn" id="btnEsimCancelFallback">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- FULLSCREEN APPLE LIQUID GLASS CALL STUDIO (5 圆形玻璃按键 + 全屏毛玻璃 DTMF / 语音盒) -->
+  <div class="call-overlay" id="callOverlay" role="dialog" aria-modal="true" aria-labelledby="callName">
+    <div class="call-center-box">
+      <div class="call-avatar-lg" id="callAvatar">电</div>
+      <div style="font-size:28px;font-weight:600;letter-spacing:-0.02em;" class="sensitive-val" id="callName">未知号码</div>
+      <div style="font-size:14px;opacity:0.75;" class="sensitive-val" id="callSubInfo"></div>
+      <div style="font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;" id="callStatusTimer">呼叫中...</div>
+      <canvas class="call-wave-canvas" id="callWaveCanvas"></canvas>
+    </div>
+
+    <!-- Active Call Interactive Stage -->
+    <div class="call-stage" id="activeCallStage" hidden>
+      <!-- Top Row: Mic / Record / Hold (Hidden when DTMF or Voicebox panel is expanded!) -->
+      <div class="call-row-3" id="callPrimaryRow">
+        <div class="call-btn-wrap">
+          <button class="call-circle-btn is-lit" id="btnCallMic" aria-label="麦克风"></button>
+          <span class="call-btn-caption" id="capCallMic"></span>
+        </div>
+        <div class="call-btn-wrap">
+          <button class="call-circle-btn is-lit" id="btnCallRec" aria-label="通话录音"></button>
+          <span class="call-btn-caption" id="capCallRec"></span>
+        </div>
+        <div class="call-btn-wrap">
+          <button class="call-circle-btn" id="btnCallHold" aria-label="暂停通话"></button>
+          <span class="call-btn-caption" id="capCallHold"></span>
+        </div>
+      </div>
+
+      <!-- Expanded Full Circular Frosted DTMF Keypad (Hidden by default) -->
+      <div class="call-dtmf-overlay-grid" id="callDtmfPanel" hidden>
+        <button class="call-dtmf-key" data-dtmf="1"><span class="dk-n">1</span><span class="dk-s">&nbsp;</span></button>
+        <button class="call-dtmf-key" data-dtmf="2"><span class="dk-n">2</span><span class="dk-s">ABC</span></button>
+        <button class="call-dtmf-key" data-dtmf="3"><span class="dk-n">3</span><span class="dk-s">DEF</span></button>
+        <button class="call-dtmf-key" data-dtmf="4"><span class="dk-n">4</span><span class="dk-s">GHI</span></button>
+        <button class="call-dtmf-key" data-dtmf="5"><span class="dk-n">5</span><span class="dk-s">JKL</span></button>
+        <button class="call-dtmf-key" data-dtmf="6"><span class="dk-n">6</span><span class="dk-s">MNO</span></button>
+        <button class="call-dtmf-key" data-dtmf="7"><span class="dk-n">7</span><span class="dk-s">PQRS</span></button>
+        <button class="call-dtmf-key" data-dtmf="8"><span class="dk-n">8</span><span class="dk-s">TUV</span></button>
+        <button class="call-dtmf-key" data-dtmf="9"><span class="dk-n">9</span><span class="dk-s">WXYZ</span></button>
+        <button class="call-dtmf-key" data-dtmf="*"><span class="dk-n">*</span><span class="dk-s">&nbsp;</span></button>
+        <button class="call-dtmf-key" data-dtmf="0"><span class="dk-n">0</span><span class="dk-s">+</span></button>
+        <button class="call-dtmf-key" data-dtmf="#"><span class="dk-n">#</span><span class="dk-s">&nbsp;</span></button>
+      </div>
+
+      <!-- Expanded Frosted Voicebox Panel (Hidden by default) -->
+      <div class="call-voicebox-panel" id="callVoiceboxPanel" hidden></div>
+
+      <!-- Bottom Row: Voicebox & Keypad Toggles (Always stay visible for instant switching/collapse!) -->
+      <div class="call-row-2" id="callSecondaryRow">
+        <div class="call-btn-wrap">
+          <button class="call-circle-btn" id="btnCallVoicebox" aria-label="语音盒"></button>
+          <span class="call-btn-caption" id="capCallVoicebox"></span>
+        </div>
+        <div class="call-btn-wrap">
+          <button class="call-circle-btn" id="btnCallKeypad" aria-label="拨号键盘"></button>
+          <span class="call-btn-caption" id="capCallKeypad"></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Call Action Buttons -->
+    <div style="display:flex;gap:32px;align-items:center;justify-content:center;width:100%;">
+      <button class="call-trigger-btn" id="btnAnswerCall" hidden aria-label="接听">
+        <svg aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h3l2 5-2.5 2a16 16 0 0 0 6.5 6.5l2-2.5 5 2v3a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg>
+      </button>
+      <button class="call-trigger-btn" id="btnHangupCall" aria-label="挂断">
+        <svg style="transform:rotate(135deg)" aria-hidden="true" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h3l2 5-2.5 2a16 16 0 0 0 6.5 6.5l2-2.5 5 2v3a2 2 0 0 1-2 2A18 18 0 0 1 3 5a2 2 0 0 1 2-2Z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- LOGIN GLASS OVERLAY -->
+  <div class="login-overlay open" id="loginOverlay" role="dialog" aria-modal="true" aria-labelledby="unlockTitle">
+    <div class="glass-card login-card">
+      <div class="gateway-symbol"><svg aria-hidden="true" width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13v8M8 21h8M9 14a5 5 0 1 1 6 0M6 17a9 9 0 1 1 12 0M13 10a1 1 0 1 1-2 0 1 1 0 1 1 2 0"/></svg></div>
+      <h1 id="unlockTitle">EC20 网关</h1>
+      <input type="password" class="glass-input" id="loginPwdInput" aria-label="访问密码" autocomplete="current-password" placeholder="访问密码" />
+      <button class="glass-pill-btn primary" id="btnLoginSubmit" style="padding:12px;">解锁</button>
+    </div>
+  </div>
+
+  <dialog id="confirmRemoval" aria-labelledby="removeTitle">
+    <form method="dialog">
+      <h2 id="removeTitle"></h2>
+      <p>删除后无法恢复。</p>
+      <div class="confirm-actions">
+        <button value="cancel" class="glass-pill-btn" autofocus>取消</button>
+        <button value="delete" class="glass-pill-btn danger">删除</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="toast-island" id="toastIsland" role="status" aria-live="polite"></div>
+
+  <script src="/js/apple-switch.js"></script>
+  <script src="/js/audio-engine.js"></script>
+  <script src="/js/app.js"></script>
+</body>
+</html>

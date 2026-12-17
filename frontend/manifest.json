@@ -1,0 +1,9 @@
+{
+  "name": "EC20 网关",
+  "short_name": "EC20",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f5f7",
+  "theme_color": "#f5f5f7",
+  "description": "管理电话、短信与网络连接"
+}
