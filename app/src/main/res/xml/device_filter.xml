@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DJI Cellular 4G 1st-gen (0x2ca3:0x4006) -->
+    <usb-device vendor-id="11427" product-id="16390" />
+    <!-- Switched DJI firmware reporting Quectel ID (0x2c7c:0x0125) — strictly filtered in code to reject non-DJI EC20 -->
+    <usb-device vendor-id="11388" product-id="293" />
+</resources>

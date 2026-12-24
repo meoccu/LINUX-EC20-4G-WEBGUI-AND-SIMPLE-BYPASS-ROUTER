@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DJI 4G 助手</string>
+    <string name="vpn_channel_name">DJI 4G 数据连接</string>
+    <string name="vpn_channel_desc">通过 USB 将 DJI 4G 模块流量桥接至本机网络</string>
+</resources>

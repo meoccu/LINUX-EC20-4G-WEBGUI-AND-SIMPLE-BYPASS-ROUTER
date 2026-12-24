@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dji_blue">#007AFF</color>
+    <color name="dji_green">#34C759</color>
+    <color name="dji_bg_light">#F2F2F7</color>
+    <color name="dji_bg_dark">#000000</color>
+</resources>

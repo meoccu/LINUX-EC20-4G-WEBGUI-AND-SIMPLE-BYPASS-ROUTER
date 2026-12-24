@@ -1,9 +1,0 @@
-__pycache__/
-*.pyc
-.venv/
-data/
-caddy_data/
-caddy_config/
-.git/
-.env
-*.zip
