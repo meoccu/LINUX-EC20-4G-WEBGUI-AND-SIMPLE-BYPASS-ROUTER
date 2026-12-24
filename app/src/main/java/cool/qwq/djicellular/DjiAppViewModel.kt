@@ -62,7 +62,7 @@ class DjiAppViewModel(app: Application) : AndroidViewModel(app) {
     val vpnState = DjiVpnService.tunnelState
     val vpnDetail = DjiVpnService.tunnelDetail
 
-    val usbManager = DjiUsbManager(
+    val usbManager: DjiUsbManager = DjiUsbManager(
         context = app.applicationContext,
         scope = viewModelScope,
         onLog = ::appendLog,
@@ -84,7 +84,7 @@ class DjiAppViewModel(app: Application) : AndroidViewModel(app) {
         },
     )
 
-    val voiceController = DjiVoiceController(
+    val voiceController: DjiVoiceController = DjiVoiceController(
         transport = usbManager,
         audioBridge = NoopAudioBridge { usbManager.hasAudioInterface() },
         onCallFinished = { phone, dir, dur, note ->
