@@ -63,7 +63,19 @@ jobs:
           gradle-version: '8.10.2'
 
       - name: Run unit tests and assemble APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          set +e
+          gradle --no-daemon testDebugUnitTest assembleDebug > /tmp/gradle.log 2>&1
+          RC=$?
+          cat /tmp/gradle.log
+          if [ "$RC" -ne 0 ]; then
+            echo "::error::Gradle failed (exit $RC)"
+            grep -E "^(e: |FAILURE:|> |Execution failed|Caused by:|.*FAILED$)" /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$RC"
+          fi
 
       - name: Package Android APK
         run: |
