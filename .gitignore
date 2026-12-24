@@ -15,3 +15,12 @@ captures/
 *.ap_
 *.dex
 .DS_Store
+
+# Python / Desktop packaging
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+release-out/
+*.db
+.venv/

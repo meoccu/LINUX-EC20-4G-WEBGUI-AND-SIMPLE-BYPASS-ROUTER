@@ -1,0 +1,212 @@
+name: DJI 4G Multi-Platform Release
+
+on:
+  push:
+    tags:
+      - 'dji-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. dji-v1.0.0)'
+        required: true
+        default: 'dji-v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Run unit tests and assemble APK
+        run: gradle --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Package Android APK
+        run: |
+          mkdir -p release-out
+          cp app/build/outputs/apk/debug/app-debug.apk "release-out/dji-4g-android-${{ steps.ver.outputs.tag }}.apk"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dji-4g-android
+          path: release-out/*.apk
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r desktop/requirements.txt pyinstaller
+
+      - name: Build Windows GUI executable
+        run: |
+          pyinstaller --noconfirm --clean --onedir --windowed `
+            --name dji-4g-assistant `
+            --paths . `
+            --add-data "desktop/ui;desktop/ui" `
+            --hidden-import uvicorn.logging `
+            --hidden-import uvicorn.loops `
+            --hidden-import uvicorn.loops.auto `
+            --hidden-import uvicorn.protocols `
+            --hidden-import uvicorn.protocols.http `
+            --hidden-import uvicorn.protocols.http.auto `
+            --hidden-import uvicorn.protocols.websockets `
+            --hidden-import uvicorn.protocols.websockets.auto `
+            --hidden-import uvicorn.lifespan `
+            --hidden-import uvicorn.lifespan.on `
+            --hidden-import serial.tools.list_ports `
+            --hidden-import desktop.server `
+            desktop/run_desktop.py
+
+      - name: Archive Windows package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-out | Out-Null
+          Compress-Archive -Path "dist/dji-4g-assistant/*" -DestinationPath "release-out/dji-4g-desktop-windows-x64-${{ steps.ver.outputs.tag }}.zip" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dji-4g-windows
+          path: release-out/*.zip
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r desktop/requirements.txt pyinstaller
+
+      - name: Build Linux GUI executable
+        run: |
+          pyinstaller --noconfirm --clean --onedir \
+            --name dji-4g-assistant \
+            --paths . \
+            --add-data "desktop/ui:desktop/ui" \
+            --hidden-import uvicorn.logging \
+            --hidden-import uvicorn.loops \
+            --hidden-import uvicorn.loops.auto \
+            --hidden-import uvicorn.protocols \
+            --hidden-import uvicorn.protocols.http \
+            --hidden-import uvicorn.protocols.http.auto \
+            --hidden-import uvicorn.protocols.websockets \
+            --hidden-import uvicorn.protocols.websockets.auto \
+            --hidden-import uvicorn.lifespan \
+            --hidden-import uvicorn.lifespan.on \
+            --hidden-import serial.tools.list_ports \
+            --hidden-import desktop.server \
+            desktop/run_desktop.py
+
+      - name: Archive Linux package
+        run: |
+          cp desktop/99-dji-cellular.rules desktop/dji-4g-assistant.desktop desktop/install_linux.sh dist/dji-4g-assistant/
+          chmod +x dist/dji-4g-assistant/dji-4g-assistant dist/dji-4g-assistant/install_linux.sh
+          mkdir -p release-out
+          tar -C dist -czf "release-out/dji-4g-desktop-linux-x64-${{ steps.ver.outputs.tag }}.tar.gz" dji-4g-assistant
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dji-4g-linux
+          path: release-out/*.tar.gz
+
+  publish-release:
+    needs: [build-android, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve version tag
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: "DJI 4G 助手 ${{ steps.ver.outputs.tag }}（Android / Windows / Linux）"
+          body: |
+            DJI 4G 模块（`2ca3:4006` / 切换后 `QDC507` 固件）独立版三端安装包：
+
+            - **Android（手机 / 平板自适应）**：`dji-4g-android-${{ steps.ver.outputs.tag }}.apk`（Debug 签名测试构建，Android 8.0 / API 26+）
+            - **Windows（图形桌面 x64）**：`dji-4g-desktop-windows-x64-${{ steps.ver.outputs.tag }}.zip`（解压后运行 `dji-4g-assistant.exe`）
+            - **Linux（图形桌面 x64）**：`dji-4g-desktop-linux-x64-${{ steps.ver.outputs.tag }}.tar.gz`（解压后可运行 `sudo bash install_linux.sh` 安装桌面入口与 udev 规则）
+
+            ### 说明
+            - 仅支持 DJI 4G 模块，自动拒绝普通 `EC20`/`EC25`/`EC21` 模组。
+            - 桌面端与主项目保持一致的苹果风格液态玻璃 UI（灵动药丸岛、弹簧胶囊滑块、浅色/深色/跟随系统、宽屏侧边栏 / 窄屏浮动 Dock）。
+            - 一代 DJI 4G 硬件通常未开放 USB Audio Class (`0x01`)，拨号仅提供真实 AT 信令控制，不伪造通话音频。
+          files: artifacts/*

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DJI 4G 助手
+Comment=DJI 4G 模块（2ca3:4006 / QDC507）桌面管理工具
+Exec=/opt/dji-4g-assistant/dji-4g-assistant
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=true
