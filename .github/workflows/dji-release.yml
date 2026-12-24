@@ -71,8 +71,8 @@ jobs:
           cat /tmp/gradle.log
           if [ "$RC" -ne 0 ]; then
             echo "::error::Gradle failed (exit $RC)"
-            grep -E "^(e: |FAILURE:|> |Execution failed|Caused by:|.*FAILED$)" /tmp/gradle.log | tail -n 30 | while IFS= read -r line; do
-              echo "::error::$line"
+            grep -E "^(e: |FAILURE:|Execution failed|Caused by:|.*FAILED$|.*Unresolved reference|.*Type mismatch|.*error:)" /tmp/gradle.log | tail -n 8 | while IFS= read -r line; do
+              echo "::error::${line:0:220}"
             done
             exit "$RC"
           fi
