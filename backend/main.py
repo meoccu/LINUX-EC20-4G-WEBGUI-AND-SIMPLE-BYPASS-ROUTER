@@ -24,6 +24,7 @@ from pydantic import BaseModel
 
 from . import agh_engine
 from . import database as db
+from . import modems as mm
 from .pdu_utils import guess_location, mask_sensitive
 from .telemetry import HostTelemetry
 
@@ -40,6 +41,8 @@ device_socket: Optional[WebSocket] = None
 host_hw = HostTelemetry()
 auto_reply_cooldown: Dict[str, float] = {}
 pending_at_futures: List[asyncio.Future] = []
+pending_at_by_id: Dict[str, asyncio.Future] = {}
+modem_registry: Dict[str, Dict[str, Any]] = {}  # modem_id -> enriched modem state reported by bridge/scan
 
 active_call: Dict[str, Any] = {
     "state": "idle",  # idle | dialing | ringing | active
@@ -55,6 +58,8 @@ active_call: Dict[str, Any] = {
     "pcm_chunks": bytearray(),
     "note": "",
     "is_voicemail": False,
+    "modem_id": "",
+    "sim_slot": 1,
 }
 
 VOICEBOX_PRESETS = [
@@ -67,12 +72,192 @@ VOICEBOX_PRESETS = [
 ISDR_AID = "A0000005591010FFFFFFFF8900000100"
 
 
+def _normalize_modem_entry(raw: Dict[str, Any], idx: int = 1) -> Dict[str, Any]:
+    vid_pid = str(raw.get("vid_pid") or "").strip().lower()
+    vid, pid = (vid_pid.split(":", 1) + [""])[:2] if ":" in vid_pid else ("", "")
+    model = str(raw.get("model") or "")
+    firmware = str(raw.get("firmware") or "")
+    vtype = raw.get("vendor_type")
+    if vtype not in ("ec20", "dji"):
+        vtype = mm.classify_modem(
+            vid=vid,
+            pid=pid,
+            product=str(raw.get("product") or ""),
+            manufacturer=str(raw.get("manufacturer") or ""),
+            model=model,
+            firmware=firmware,
+        )
+    else:
+        # Firmware marker still overrides if a switched DJI module reports QDC507/EG25-G under 2c7c:0125
+        vtype = mm.classify_modem(vid=vid, pid=pid, model=model, firmware=firmware) if (model or firmware) else vtype
+    caps = mm.build_capabilities(vtype, raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else None)
+    modem_id = str(raw.get("modem_id") or raw.get("bus_path") or raw.get("port") or f"modem-{idx}")
+    usbnet_mode = raw.get("usbnet_mode")
+    if isinstance(usbnet_mode, str) and usbnet_mode.isdigit():
+        usbnet_mode = int(usbnet_mode)
+    elif not isinstance(usbnet_mode, int):
+        usbnet_mode = None
+    return {
+        "id": int(raw.get("id") or idx),
+        "modem_id": modem_id,
+        "bus_path": str(raw.get("bus_path") or ""),
+        "vendor_type": vtype,
+        "vendor_name": mm.vendor_display_name(vtype),
+        "vid_pid": vid_pid,
+        "model": model or ("DJI Cellular" if vtype == "dji" else "Quectel EC20"),
+        "firmware": firmware,
+        "port": str(raw.get("port") or "—"),
+        "net_iface": str(raw.get("net_iface") or "—"),
+        "audio_dev": str(raw.get("audio_dev") or "—") if caps["audio_uac"] else "—",
+        "transport": str(raw.get("transport") or ("bridge" if device_socket is not None else "tty")),
+        "status": str(raw.get("status") or ("online" if device_socket is not None else "standby")),
+        "usbnet_mode": usbnet_mode,
+        "usbnet_label": mm.usbnet_label(vtype, usbnet_mode),
+        "usbnet_modes": mm.usbnet_modes_for(vtype),
+        "capabilities": caps,
+        "slot_id": raw.get("slot_id"),
+        "signal": raw.get("signal") if isinstance(raw.get("signal"), dict) else {},
+        "is_real": bool(raw.get("is_real", True)),
+        "updated_at": int(raw.get("updated_at") or time.time()),
+    }
+
+
+def list_all_modems() -> List[Dict[str, Any]]:
+    """Merge host sysfs scan with live bridge-reported modem inventory."""
+    merged: Dict[str, Dict[str, Any]] = {}
+    for m in host_hw.scan_usb_modems():
+        norm = _normalize_modem_entry(m, len(merged) + 1)
+        merged[norm["modem_id"]] = norm
+    for mid, m in modem_registry.items():
+        if mid in merged:
+            combined = {**merged[mid], **m}
+            if m.get("net_iface") in (None, "", "—") and merged[mid].get("net_iface") not in (None, "", "—"):
+                combined["net_iface"] = merged[mid]["net_iface"]
+            if m.get("audio_dev") in (None, "", "—") and merged[mid].get("audio_dev") not in (None, "", "—"):
+                combined["audio_dev"] = merged[mid]["audio_dev"]
+            merged[mid] = _normalize_modem_entry(combined, len(merged) + 1)
+        else:
+            merged[mid] = _normalize_modem_entry(m, len(merged) + 1)
+    # Attach slot bindings from DB
+    slots = db.list_sim_slots()
+    slot_by_modem = {s.get("modem_id"): s["slot_id"] for s in slots if s.get("modem_id")}
+    items = list(merged.values())
+    for idx, item in enumerate(items, start=1):
+        item["id"] = idx
+        if item["modem_id"] in slot_by_modem:
+            item["slot_id"] = slot_by_modem[item["modem_id"]]
+    return items
+
+
+def resolve_slot_modem(slot_id: int) -> Optional[Dict[str, Any]]:
+    """Find the modem object bound to a slot, or fallback if only a single modem is registered."""
+    slots = db.list_sim_slots()
+    slot = next((s for s in slots if s["slot_id"] == slot_id), None)
+    all_modems = list_all_modems()
+    if slot and slot.get("modem_id"):
+        hit = next((m for m in all_modems if m["modem_id"] == slot["modem_id"]), None)
+        if hit:
+            return hit
+        # Slot carries explicit vendor metadata even if modem temporarily disconnected
+        vtype = slot.get("vendor_type") or "ec20"
+        return _normalize_modem_entry(
+            {
+                "modem_id": slot["modem_id"],
+                "vendor_type": vtype,
+                "vid_pid": slot.get("vid_pid", ""),
+                "model": slot.get("model", ""),
+                "firmware": slot.get("firmware", ""),
+                "capabilities": slot.get("capabilities"),
+                "slot_id": slot_id,
+                "usbnet_mode": slot.get("usbnet_mode"),
+            },
+            slot_id,
+        )
+    if slot and slot.get("vendor_type") == "dji":
+        return _normalize_modem_entry({"modem_id": f"slot-{slot_id}", "vendor_type": "dji", "capabilities": slot.get("capabilities"), "slot_id": slot_id}, slot_id)
+    if len(all_modems) == 1:
+        return all_modems[0]
+    active_mid = str(db.get_all_settings().get("active_modem_id") or "")
+    if active_mid:
+        hit = next((m for m in all_modems if m["modem_id"] == active_mid), None)
+        if hit:
+            return hit
+    return None
+
+
+def find_modem_by_id(modem_id: str) -> Optional[Dict[str, Any]]:
+    return next((m for m in list_all_modems() if m["modem_id"] == modem_id), None)
+
+
+def require_voice_capable(modem: Optional[Dict[str, Any]]) -> None:
+    if modem and not modem.get("capabilities", {}).get("voice", True):
+        name = modem.get("model") or modem.get("vendor_name") or "当前模组"
+        raise HTTPException(409, f"{name} 为纯数据/短信模组，不支持语音通话与音频控制，请切换至 EC20 模组")
+
+
+def _sync_inventory_to_slots(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Persist detected EC20/DJI modems into sim_slots without deleting existing eSIM slot 3 unless >2 physical modems."""
+    existing = db.list_sim_slots()
+    slot_by_modem = {s["modem_id"]: s["slot_id"] for s in existing if s.get("modem_id")}
+    used_slots: Set[int] = set()
+    for m in items:
+        mid = m["modem_id"]
+        if mid in slot_by_modem and slot_by_modem[mid] not in used_slots:
+            sid = slot_by_modem[mid]
+        else:
+            # Prefer physical slot IDs 1, 2, then 4, 5... keeping slot 3 reserved for eSIM when possible
+            candidates = [1, 2, 4, 5, 6, 7, 8, 3]
+            sid = next((c for c in candidates if c not in used_slots), len(used_slots) + 1)
+        used_slots.add(sid)
+        m["slot_id"] = sid
+        sig = m.get("signal") or {}
+        label = f"{'DJI 4G' if m['vendor_type'] == 'dji' else 'EC20'} · #{sid}"
+        db.bind_modem_to_slot(
+            sid,
+            modem_id=mid,
+            vendor_type=m["vendor_type"],
+            label=label,
+            vid_pid=m.get("vid_pid", ""),
+            model=m.get("model", ""),
+            firmware=m.get("firmware", ""),
+            transport=m.get("transport", ""),
+            usbnet_mode=m.get("usbnet_mode"),
+            carrier=sig.get("carrier") or None,
+            iccid=sig.get("iccid") or None,
+            inserted=sig.get("sim_inserted") if isinstance(sig.get("sim_inserted"), bool) else None,
+            enabled=True,
+            signal_bars=sig.get("bars") if isinstance(sig.get("bars"), int) else None,
+            capabilities=m.get("capabilities"),
+        )
+    return db.list_sim_slots()
+
+
+def _aggregate_hw_caps(items: List[Dict[str, Any]], *, has_ext_wifi: bool, now_ts: int) -> Dict[str, Any]:
+    return {
+        "usb_modems": len(items) >= 1 or device_socket is not None,
+        "ec20_modems": any(m["vendor_type"] == "ec20" for m in items),
+        "dji_modems": any(m["vendor_type"] == "dji" for m in items),
+        "usb_audio_uac": any(m.get("capabilities", {}).get("audio_uac") for m in items),
+        "multi_sim_mux": len(items) >= 2,
+        "esim": any(m.get("capabilities", {}).get("esim_apdu") or m.get("capabilities", {}).get("esim_native") for m in items),
+        "ext_wifi_module": has_ext_wifi,
+        "usb_tethering": any(m.get("capabilities", {}).get("usbnet_switch") for m in items),
+        "soft_router": bool(Path("/proc/sys/net/ipv4/ip_forward").exists()),
+        "last_checked_at": now_ts,
+    }
+
+
 async def telemetry_loop() -> None:
     while True:
         try:
             settings = db.get_all_settings()
             slots = db.list_sim_slots()
-            tele = host_hw.sample_telemetry(settings, hardware_connected=(device_socket is not None), slots=slots)
+            tele = host_hw.sample_telemetry(
+                settings,
+                hardware_connected=(device_socket is not None),
+                slots=slots,
+                modems_override=list_all_modems(),
+            )
             await broadcast_clients("telemetry", tele)
         except Exception:
             pass
@@ -162,16 +347,30 @@ def require_slot(slot_id: int, *, enabled: bool = True) -> None:
 
 
 def has_at_ok(reply: str) -> bool:
-    return any(line.strip().upper() == "OK" for line in reply.splitlines())
+    return mm.has_at_ok(reply)
 
 
 async def switch_modem(slot_id: int) -> None:
     if active_call["state"] != "idle":
         raise HTTPException(409, "通话期间无法切卡")
     device = device_socket
-    if device is None or not await send_to_device({"type": "sim_slot_switch", "slot": slot_id}):
+    target_modem = resolve_slot_modem(slot_id)
+    payload: Dict[str, Any] = {"type": "sim_slot_switch", "slot": slot_id}
+    if target_modem:
+        payload["modem_id"] = target_modem["modem_id"]
+        payload["vendor_type"] = target_modem["vendor_type"]
+    if device is None or not await send_to_device(payload):
         raise HTTPException(503, "设备未连接")
-    ok, reply = await run_at_command(f"AT+QDSIM={slot_id - 1}")
+    # Distinct physical modem (e.g. EC20 <-> DJI) routes directly by modem_id; only run AT+QDSIM on QDSIM-capable EC20
+    if target_modem and target_modem.get("vendor_type") == "dji":
+        ok, reply = await run_at_command("AT", modem_id=target_modem["modem_id"])
+    elif target_modem and target_modem.get("capabilities", {}).get("qdsim") is False:
+        ok, reply = await run_at_command("AT", modem_id=target_modem["modem_id"])
+    elif slot_id in (1, 2) and target_modem and len(list_all_modems()) >= 2 and target_modem.get("slot_id") == slot_id:
+        # Multi-modem USB array: confirm the selected physical modem responds directly
+        ok, reply = await run_at_command("AT", modem_id=target_modem["modem_id"])
+    else:
+        ok, reply = await run_at_command(f"AT+QDSIM={slot_id - 1}", modem_id=(target_modem["modem_id"] if target_modem else None))
     if not ok or device_socket is not device or not has_at_ok(reply):
         raise HTTPException(503, "未能确认切卡结果")
 
@@ -191,23 +390,33 @@ async def send_to_device(payload: Dict[str, Any]) -> bool:
     return False
 
 
-async def run_at_command(at_cmd: str, wait_ack_sec: float = 1.6) -> tuple[bool, str]:
-    """Execute AT command on real Linux Host + EC20 if connected, else respond cleanly in standby."""
-    await emit_log("AT_TX", "AT", "请求执行指令")
+async def run_at_command(
+    at_cmd: str, wait_ack_sec: float = 2.0, modem_id: Optional[str] = None
+) -> tuple[bool, str]:
+    """Execute AT command on real EC20 or DJI modem via /ws/device with request_id correlation."""
+    await emit_log("AT_TX", "AT", f"请求执行指令{f' [{modem_id}]' if modem_id else ''}")
     if device_socket is not None:
+        req_id = secrets.token_hex(8)
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        pending_at_by_id[req_id] = fut
         pending_at_futures.append(fut)
-        sent = await send_to_device({"type": "at", "cmd": at_cmd})
+        payload: Dict[str, Any] = {"type": "at", "cmd": at_cmd, "request_id": req_id}
+        if modem_id:
+            payload["modem_id"] = modem_id
+        sent = await send_to_device(payload)
         if sent:
             try:
                 resp = await asyncio.wait_for(fut, timeout=wait_ack_sec)
                 ok = "ERROR" not in resp.upper()
                 return ok, resp
             except asyncio.TimeoutError:
+                await emit_log("WARN", "AT", "指令等待硬件回显超时")
+                return False, "TIMEOUT"
+            finally:
+                pending_at_by_id.pop(req_id, None)
                 if fut in pending_at_futures:
                     pending_at_futures.remove(fut)
-                await emit_log("WARN", "AT", f"指令等待硬件回显超时")
-                return False, "TIMEOUT"
+        pending_at_by_id.pop(req_id, None)
         if fut in pending_at_futures:
             pending_at_futures.remove(fut)
 
@@ -270,21 +479,12 @@ async def evaluate_sms_rules(phone: str, content: str) -> bool:
     return silent
 
 
-def _save_wav_recording(phone: str, pcm_bytes: bytes, sample_rate: int = 8000) -> str:
+def _save_wav_recording(phone: str, pcm_bytes: bytes, sample_rate: int = 8000) -> Optional[str]:
+    if len(pcm_bytes) < 320:
+        return None
     db.ensure_dirs()
     fname = f"call_{time.strftime('%Y%m%d_%H%M%S')}_{phone[-4:] if len(phone) >= 4 else phone}.wav"
     fpath = db.RECORDINGS_DIR / fname
-    if len(pcm_bytes) < 320:
-        import math
-        import struct
-
-        samples = []
-        n = sample_rate * 2
-        for i in range(n):
-            val = int(4200 * math.sin(2 * math.pi * 440 * i / sample_rate) * math.exp(-i / (sample_rate * 1.2)))
-            samples.append(struct.pack("<h", val))
-        pcm_bytes = b"".join(samples)
-
     with wave.open(str(fpath), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -347,9 +547,7 @@ class LoginReq(BaseModel):
     device_name: str = "Mobile Safari / PWA"
 
 
-class SettingReq(BaseModel):
-    key: str
-    value: Any
+
 
 
 class SmsSendReq(BaseModel):
@@ -395,6 +593,17 @@ class ToggleReq(BaseModel):
 
 class AtCmdReq(BaseModel):
     command: str
+    modem_id: Optional[str] = None
+
+
+class ModemUsbNetReq(BaseModel):
+    mode: Any  # integer code or symbolic key ('qmi','ecm','mbim','rndis','dji','ncm')
+
+
+class SettingReq(BaseModel):
+    key: str
+    value: Any
+    modem_id: Optional[str] = None
 
 
 class NoteReq(BaseModel):
@@ -528,15 +737,102 @@ async def get_status(authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
     settings = db.get_all_settings()
     slots = db.list_sim_slots()
-    tele = host_hw.sample_telemetry(settings, hardware_connected=(device_socket is not None), slots=slots)
+    modems = list_all_modems()
+    tele = host_hw.sample_telemetry(
+        settings, hardware_connected=(device_socket is not None), slots=slots, modems_override=modems
+    )
     return {
         "telemetry": tele,
         "call": _public_call_state(),
         "storage": db.get_storage_stats(),
         "voicebox": VOICEBOX_PRESETS,
         "sim_slots": slots,
+        "modems": modems,
         "esim_profiles": db.list_esim_profiles(),
     }
+
+
+# ---------- Multi-Vendor Modems (EC20 & DJI 4G Coexistence) ----------
+@app.get("/api/modems")
+async def api_list_modems(authorization: Optional[str] = Header(default=None)):
+    verify_auth(authorization)
+    return {"modems": list_all_modems(), "active_modem_id": db.get_all_settings().get("active_modem_id", "")}
+
+
+@app.post("/api/modems/{modem_id}/usbnet")
+@modem_operation
+async def api_set_modem_usbnet(modem_id: str, req: ModemUsbNetReq, authorization: Optional[str] = Header(default=None)):
+    verify_auth(authorization)
+    modem = find_modem_by_id(modem_id)
+    if not modem:
+        raise HTTPException(404, "未找到指定模组")
+    vtype = modem["vendor_type"]
+    code = mm.usbnet_code(vtype, req.mode)
+    if code is None:
+        valid = ", ".join(f"{m['code']}({m['key']})" for m in mm.usbnet_modes_for(vtype))
+        raise HTTPException(422, f"{mm.vendor_display_name(vtype)} 仅支持 USB 模式: {valid}")
+    if device_socket is None:
+        raise HTTPException(503, "设备未连接")
+    ok, resp = await run_at_command(f'AT+QCFG="usbnet",{code}', wait_ack_sec=3.0, modem_id=modem_id)
+    if not ok or not has_at_ok(resp):
+        raise HTTPException(502, f"模组未确认 USB 模式切换: {resp}")
+    modem["usbnet_mode"] = code
+    modem["usbnet_label"] = mm.usbnet_label(vtype, code)
+    modem_registry[modem_id] = {**modem_registry.get(modem_id, {}), **modem}
+    if modem.get("slot_id"):
+        db.bind_modem_to_slot(
+            int(modem["slot_id"]),
+            modem_id=modem_id,
+            vendor_type=vtype,
+            vid_pid=modem.get("vid_pid", ""),
+            model=modem.get("model", ""),
+            firmware=modem.get("firmware", ""),
+            transport=modem.get("transport", ""),
+            usbnet_mode=code,
+            capabilities=modem.get("capabilities"),
+        )
+    await emit_log("WARN", "SYSTEM", f"[{mm.vendor_display_name(vtype)}] {modem_id} USB 模式已切换为 {mm.usbnet_label(vtype, code)}（模组将重新枚举）")
+    await broadcast_clients("modems_updated", {"modems": list_all_modems()})
+    return {
+        "ok": True,
+        "modem_id": modem_id,
+        "vendor_type": vtype,
+        "usbnet_mode": code,
+        "usbnet_label": mm.usbnet_label(vtype, code),
+        "message": f"已写入模式 {mm.usbnet_label(vtype, code)}，模组将自动重启枚举",
+    }
+
+
+@app.post("/api/modems/{modem_id}/at")
+@modem_operation
+async def api_modem_send_at(modem_id: str, req: AtCmdReq, authorization: Optional[str] = Header(default=None)):
+    verify_auth(authorization)
+    modem = find_modem_by_id(modem_id)
+    if not modem:
+        raise HTTPException(404, "未找到指定模组")
+    cmd = req.command.strip()
+    if not cmd:
+        raise HTTPException(400, "AT 指令不能为空")
+    if device_socket is None:
+        raise HTTPException(503, "设备未连接")
+    ok, resp = await run_at_command(cmd, modem_id=modem_id)
+    return {"ok": ok, "modem_id": modem_id, "command": cmd, "response": resp}
+
+
+@app.post("/api/modems/{modem_id}/reboot")
+@modem_operation
+async def api_modem_reboot(modem_id: str, authorization: Optional[str] = Header(default=None)):
+    verify_auth(authorization)
+    modem = find_modem_by_id(modem_id)
+    if not modem:
+        raise HTTPException(404, "未找到指定模组")
+    if device_socket is None:
+        raise HTTPException(503, "设备未连接")
+    ok, resp = await run_at_command("AT+CFUN=1,1", wait_ack_sec=3.0, modem_id=modem_id)
+    if not ok or not has_at_ok(resp):
+        raise HTTPException(503, "未收到模组重启确认")
+    await emit_log("WARN", "SYSTEM", f"已下发软重启指令至 {modem['vendor_name']} ({modem_id})")
+    return {"ok": True, "modem_id": modem_id, "message": f"{modem['vendor_name']} 模组已接受重启指令"}
 
 
 # ---------- Settings (Full Real Hardware Control Binding) ----------
@@ -565,9 +861,26 @@ def resolve_auto_apn(carrier: str = "", imsi: str = "") -> str:
 async def api_update_setting(req: SettingReq, authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
     cur = db.get_all_settings()
+    active_slot = int(cur.get("active_sim_slot", 1) or 1)
+    target_modem = find_modem_by_id(req.modem_id) if req.modem_id else resolve_slot_modem(active_slot)
+    if req.modem_id and target_modem is None:
+        raise HTTPException(404, "未找到指定模组")
+    target_vtype = target_modem["vendor_type"] if target_modem else "ec20"
 
-    # 1. EC20 AT-controlled hardware settings
+    # For voice/UAC-only settings, reject when explicitly targeting DJI;
+    # if active slot is DJI on a mixed EC20+DJI host, route to the EC20 modem if explicitly supported, else reject.
+    if req.key in mm.VOICE_ONLY_SETTING_KEYS and target_modem and not target_modem.get("capabilities", {}).get("voice", True):
+        if req.modem_id:
+            raise HTTPException(409, f"{target_modem['model']} 不支持语音或音频硬件设置")
+        ec20_alt = next((m for m in list_all_modems() if m.get("capabilities", {}).get("voice")), None)
+        if not ec20_alt:
+            raise HTTPException(409, f"当前模组（{target_modem['model']}）不支持语音或音频硬件设置")
+        target_modem = ec20_alt
+        target_vtype = "ec20"
+
+    # 1. Vendor-aware AT-controlled hardware settings
     at_cmd = None
+    auto_apn = None
     if req.key == "radio_enabled":
         at_cmd = "AT+CFUN=1" if req.value else "AT+CFUN=4"
     elif req.key == "volte_enabled":
@@ -581,7 +894,7 @@ async def api_update_setting(req: SettingReq, authorization: Optional[str] = Hea
     elif req.key == "apn_auto":
         if req.value:
             slots = db.list_sim_slots()
-            cur_slot = next((s for s in slots if s["slot_id"] == int(cur.get("active_sim_slot", 1))), None)
+            cur_slot = next((s for s in slots if s["slot_id"] == active_slot), None)
             auto_apn = resolve_auto_apn(cur_slot["carrier"] if cur_slot else "", "")
             at_cmd = f'AT+CGDCONT=1,"IP","{auto_apn}"'
     elif req.key == "apn":
@@ -593,8 +906,11 @@ async def api_update_setting(req: SettingReq, authorization: Optional[str] = Hea
     elif req.key == "ec20_sleep_mode":
         at_cmd = "AT+QSCLK=1" if req.value else "AT+QSCLK=0"
     elif req.key == "ec20_usb_driver":
-        drv_map = {"qmi": 0, "ecm": 1, "mbim": 2, "rndis": 3}
-        at_cmd = f'AT+QCFG="usbnet",{drv_map.get(str(req.value), 0)}'
+        code = mm.usbnet_code(target_vtype, req.value)
+        if code is None:
+            valid = ", ".join(m["key"] for m in mm.usbnet_modes_for(target_vtype))
+            raise HTTPException(422, f"{mm.vendor_display_name(target_vtype)} 仅支持驱动模式: {valid}")
+        at_cmd = f'AT+QCFG="usbnet",{code}'
     elif req.key == "ec20_audio_mode":
         at_cmd = "AT+QPCMV=1,2" if req.value == "usb_uac" else "AT+QPCMV=1,0"
     elif req.key == "hw_echo_cancel":
@@ -609,10 +925,16 @@ async def api_update_setting(req: SettingReq, authorization: Optional[str] = Hea
     elif req.key == "clir_hide_caller_id":
         at_cmd = "AT+CLIR=1" if req.value else "AT+CLIR=0"
     elif req.key == "usb_tether_proto":
-        proto_map = {"rndis": 3, "ecm": 1, "ncm": 5}
-        at_cmd = f'AT+QCFG="usbnet",{proto_map.get(str(req.value), 1)}'
+        code = mm.usbnet_code(target_vtype, req.value)
+        if code is None:
+            code = 1
+        at_cmd = f'AT+QCFG="usbnet",{code}'
     elif req.key == "usb_tether_enabled":
-        at_cmd = "AT+QNETDEVCTL=1,1,1" if req.value else "AT+QNETDEVCTL=0,1,0"
+        if target_vtype == "dji":
+            code = mm.usbnet_code("dji", cur.get("usb_tether_proto", "rndis")) or 1
+            at_cmd = f'AT+QCFG="usbnet",{code if req.value else 0}'
+        else:
+            at_cmd = "AT+QNETDEVCTL=1,1,1" if req.value else "AT+QNETDEVCTL=0,1,0"
 
     hw_ok = True
     hw_resp = "OK"
@@ -622,10 +944,17 @@ async def api_update_setting(req: SettingReq, authorization: Optional[str] = Hea
         if device_socket is None:
             raise HTTPException(503, "设备未连接")
         device = device_socket
+        target_mid = target_modem["modem_id"] if target_modem else None
         async with _modem_lock:
-            hw_ok, hw_resp = await run_at_command(at_cmd)
+            hw_ok, hw_resp = await run_at_command(at_cmd, modem_id=target_mid)
         if not hw_ok or device_socket is not device:
             raise HTTPException(503, "未能确认设备设置")
+        if req.key == "ec20_usb_driver" and target_modem:
+            new_code = mm.usbnet_code(target_vtype, req.value)
+            if new_code is not None:
+                target_modem["usbnet_mode"] = new_code
+                target_modem["usbnet_label"] = mm.usbnet_label(target_vtype, new_code)
+                modem_registry[target_modem["modem_id"]] = {**modem_registry.get(target_modem["modem_id"], {}), **target_modem}
 
     # 2. Scheme 3 Linux Host / Ubuntu-Debian / Hotspot Hardware Settings
     host_keys = {
@@ -678,7 +1007,7 @@ async def api_update_setting(req: SettingReq, authorization: Optional[str] = Hea
         if pruned:
             await emit_log("INFO", "SYSTEM", f"已自动清理过期录音 {pruned} 条")
 
-    if req.key == "apn_auto" and req.value:
+    if req.key == "apn_auto" and req.value and auto_apn:
         db.set_setting("apn", auto_apn)
     updated = db.set_setting(req.key, req.value)
 
@@ -733,19 +1062,24 @@ async def api_toggle_sim_slot(slot_id: int, req: ToggleReq, authorization: Optio
 @modem_operation
 async def api_activate_sim_slot(slot_id: int, authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
-    if slot_id not in (1, 2, 3):
+    if slot_id < 1 or slot_id > 8:
         raise HTTPException(status_code=400, detail="卡槽编号无效")
     require_slot(slot_id, enabled=False)
     await switch_modem(slot_id)
+    target_modem = resolve_slot_modem(slot_id)
     slots = db.update_sim_slot(slot_id, enabled=True)
     settings = db.set_setting("active_sim_slot", slot_id)
+    if target_modem:
+        settings = db.set_setting("active_modem_id", target_modem["modem_id"])
     if settings.get("apn_auto", True):
         matched = next((s for s in slots if s["slot_id"] == slot_id), None)
         auto_apn = resolve_auto_apn(matched["carrier"] if matched else "", "")
         settings = db.set_setting("apn", auto_apn)
-        await run_at_command(f'AT+CGDCONT=1,"IP","{auto_apn}"')
-    tele = host_hw.sample_telemetry(settings, hardware_connected=(device_socket is not None), slots=slots)
-    await emit_log("INFO", "SYSTEM", f"已切换主通信卡槽至 Slot {slot_id} ({tele['carrier']})")
+        await run_at_command(f'AT+CGDCONT=1,"IP","{auto_apn}"', modem_id=(target_modem["modem_id"] if target_modem else None))
+    tele = host_hw.sample_telemetry(
+        settings, hardware_connected=(device_socket is not None), slots=slots, modems_override=list_all_modems()
+    )
+    await emit_log("INFO", "SYSTEM", f"已切换主通信卡槽至 Slot {slot_id} ({target_modem['vendor_name'] if target_modem else tele['carrier']})")
     await broadcast_clients("settings", settings)
     await broadcast_clients("telemetry", tele)
     return {"slots": slots, "settings": settings, "telemetry": tele}
@@ -793,17 +1127,19 @@ async def api_esim_detect(req: EsimDetectReq, authorization: Optional[str] = Hea
     all_logs: List[str] = []
 
     if strategy == "auto":
-        # Auto detection: Try Scheme A (Module-Native QESIM) first, then Scheme B (Writable eUICC Card APDU)
-        ok_a, logs_a = await _probe_esim_scheme("module_native")
-        all_logs.extend(logs_a)
-        if ok_a:
-            db.set_setting("esim_resolved_mode", "module_native")
-            return {
-                "ok": True,
-                "resolved_mode": "module_native",
-                "mode_name": "方案 A · 独立 eSIM 模组直控 (AT+QESIM)",
-                "probe_logs": all_logs,
-            }
+        # Auto detection: skip module_native QESIM on DJI modules that don't expose native eSIM
+        active_m = resolve_slot_modem(int(s.get("active_sim_slot", 1) or 1))
+        if not (active_m and active_m.get("vendor_type") == "dji"):
+            ok_a, logs_a = await _probe_esim_scheme("module_native")
+            all_logs.extend(logs_a)
+            if ok_a:
+                db.set_setting("esim_resolved_mode", "module_native")
+                return {
+                    "ok": True,
+                    "resolved_mode": "module_native",
+                    "mode_name": "方案 A · 独立 eSIM 模组直控 (AT+QESIM)",
+                    "probe_logs": all_logs,
+                }
 
         ok_b, logs_b = await _probe_esim_scheme("card_apdu")
         all_logs.extend(logs_b)
@@ -963,9 +1299,13 @@ async def api_esim_update_profile(
         backend_mode=req.backend_mode,
     )
     if req.apn:
-        safe_apn = re.sub(r'[^A-Za-z0-9._-]', '', req.apn)
-        if safe_apn:
-            await run_at_command(f'AT+CGDCONT=1,"IP","{safe_apn}"')
+        safe_apn = req.apn.strip()
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", safe_apn):
+            raise HTTPException(422, "APN 格式无效")
+        if device_socket is not None:
+            ok, _ = await run_at_command(f'AT+CGDCONT=1,"IP","{safe_apn}"')
+            if not ok:
+                raise HTTPException(502, "APN 备注已保存，但设备未确认下发")
     await emit_log("INFO", "SYSTEM", f"已更新 eSIM 卡 #{profile_id} 自定义配置 ({req.nickname or ''})")
     return {"ok": True, "profiles": profiles, "slots": db.list_sim_slots()}
 
@@ -992,16 +1332,21 @@ async def call_dial(req: CallDialReq, authorization: Optional[str] = Header(defa
 
     chosen_slot = req.sim_slot if req.sim_slot is not None else int(settings.get("default_voice_slot") or settings.get("active_sim_slot") or 1)
     require_slot(chosen_slot)
+    target_modem = resolve_slot_modem(chosen_slot)
+    require_voice_capable(target_modem)
     if active_call["state"] != "idle":
         raise HTTPException(409, "已有通话")
     if chosen_slot != int(settings.get("active_sim_slot", 1)):
         await switch_modem(chosen_slot)
         settings = db.set_setting("active_sim_slot", chosen_slot)
+        if target_modem:
+            settings = db.set_setting("active_modem_id", target_modem["modem_id"])
         await broadcast_clients("settings", settings)
     if active_call["state"] != "idle":
         raise HTTPException(409, "已有通话")
     cmap = db.get_contact_map()
     contact = cmap.get(phone)
+    target_mid = target_modem["modem_id"] if target_modem else ""
     active_call.update(
         {
             "state": "dialing",
@@ -1017,11 +1362,17 @@ async def call_dial(req: CallDialReq, authorization: Optional[str] = Header(defa
             "pcm_chunks": bytearray(),
             "note": f"SIM {chosen_slot} 拨出",
             "is_voicemail": False,
+            "modem_id": target_mid,
+            "sim_slot": chosen_slot,
         }
     )
-    if not await send_to_device({"type": "call_dial", "phone": phone, "sim_slot": chosen_slot}):
+    dial_payload: Dict[str, Any] = {"type": "call_dial", "phone": phone, "sim_slot": chosen_slot}
+    if target_mid:
+        dial_payload["modem_id"] = target_mid
+        dial_payload["vendor_type"] = target_modem["vendor_type"]
+    if not await send_to_device(dial_payload):
         if active_call["state"] == "dialing":
-            active_call.update(state="idle", phone="", name="")
+            active_call.update(state="idle", phone="", name="", modem_id="")
         raise HTTPException(503, "设备未连接")
     await emit_log("AT_TX", "AT", f"已提交拨号指令，卡槽 {chosen_slot}")
     await broadcast_clients("call_state", _public_call_state())
@@ -1035,12 +1386,20 @@ async def call_answer(authorization: Optional[str] = Header(default=None)):
         raise HTTPException(status_code=400, detail="当前无来电")
     if device_socket is None:
         raise HTTPException(503, "设备未连接")
+    target_mid = active_call.get("modem_id") or None
+    target_modem = find_modem_by_id(target_mid) if target_mid else resolve_slot_modem(int(active_call.get("sim_slot") or 1))
+    require_voice_capable(target_modem)
+    ok, resp = await run_at_command("ATA", modem_id=target_mid)
+    if not ok or not has_at_ok(resp) or active_call["state"] != "ringing":
+        raise HTTPException(503, "未能确认接听指令")
     settings = db.get_all_settings()
     active_call["state"] = "active"
     active_call["answered_at"] = int(time.time())
     active_call["recording"] = bool(settings.get("auto_record_calls", True))
-    await run_at_command("ATA")
-    await send_to_device({"type": "call_answer"})
+    ans_payload: Dict[str, Any] = {"type": "call_answer"}
+    if target_mid:
+        ans_payload["modem_id"] = target_mid
+    await send_to_device(ans_payload)
     await broadcast_clients("call_state", _public_call_state())
     return {"call": _public_call_state()}
 
@@ -1051,8 +1410,12 @@ async def call_hangup(authorization: Optional[str] = Header(default=None)):
     if active_call["state"] == "idle":
         return {"call": _public_call_state()}
 
-    await run_at_command("ATH")
-    await send_to_device({"type": "call_hangup"})
+    target_mid = active_call.get("modem_id") or None
+    await run_at_command("ATH", modem_id=target_mid)
+    payload: Dict[str, Any] = {"type": "call_hangup"}
+    if target_mid:
+        payload["modem_id"] = target_mid
+    await send_to_device(payload)
     return await finish_call()
 
 
@@ -1073,7 +1436,7 @@ async def finish_call() -> Dict[str, Any]:
     db.add_call_record(phone, rec_dir, dur, rec_file, active_call.get("note", ""))
 
     active_call.update(
-        {"state": "idle", "phone": "", "name": "", "answered_at": 0, "pcm_chunks": bytearray(), "note": "", "is_voicemail": False}
+        {"state": "idle", "phone": "", "name": "", "answered_at": 0, "pcm_chunks": bytearray(), "note": "", "is_voicemail": False, "modem_id": ""}
     )
     await broadcast_clients("call_state", _public_call_state())
     await broadcast_clients("calls_updated", {})
@@ -1085,7 +1448,7 @@ async def call_mute(req: ToggleReq, authorization: Optional[str] = Header(defaul
     verify_auth(authorization)
     if active_call["state"] != "active" or device_socket is None:
         raise HTTPException(409, "当前没有接通的电话")
-    ok, _ = await run_at_command(f"AT+CMUT={1 if req.enabled else 0}")
+    ok, _ = await run_at_command(f"AT+CMUT={1 if req.enabled else 0}", modem_id=(active_call.get("modem_id") or None))
     if not ok or active_call["state"] != "active":
         raise HTTPException(503, "未能确认设备设置")
     active_call["muted"] = req.enabled
@@ -1100,7 +1463,7 @@ async def call_hold(req: ToggleReq, authorization: Optional[str] = Header(defaul
         raise HTTPException(409, "当前没有接通的电话")
     if bool(active_call.get("held")) == req.enabled:
         return {"call": _public_call_state()}
-    ok, _ = await run_at_command("AT+CHLD=2")
+    ok, _ = await run_at_command("AT+CHLD=2", modem_id=(active_call.get("modem_id") or None))
     if not ok or active_call["state"] != "active":
         raise HTTPException(503, "未能确认设备设置")
     active_call["held"] = req.enabled
@@ -1123,21 +1486,41 @@ async def call_record_toggle(req: ToggleReq, authorization: Optional[str] = Head
 @app.post("/api/call/dtmf")
 async def call_dtmf(req: DtmfReq, authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
+    if active_call["state"] != "active" or device_socket is None:
+        raise HTTPException(409, "当前没有接通的电话")
+    target_mid = active_call.get("modem_id") or None
+    target_modem = find_modem_by_id(target_mid) if target_mid else resolve_slot_modem(int(active_call.get("sim_slot") or 1))
+    require_voice_capable(target_modem)
+    sent_any = False
     for ch in req.digit:
         if ch in "0123456789*#":
-            await run_at_command(f'AT+VTS="{ch}"')
+            ok, resp = await run_at_command(f'AT+VTS="{ch}"', modem_id=target_mid)
+            if not ok or not has_at_ok(resp):
+                raise HTTPException(503, "未能确认 DTMF 按键")
+            sent_any = True
+    if not sent_any:
+        raise HTTPException(400, "无效的 DTMF 按键")
     return {"ok": True}
 
 
 @app.post("/api/call/voicebox")
 async def call_voicebox(req: VoiceboxReq, authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
+    if active_call["state"] != "active" or device_socket is None:
+        raise HTTPException(409, "当前没有接通的电话")
+    target_mid = active_call.get("modem_id") or None
+    target_modem = find_modem_by_id(target_mid) if target_mid else resolve_slot_modem(int(active_call.get("sim_slot") or 1))
+    require_voice_capable(target_modem)
     preset = next((p for p in VOICEBOX_PRESETS if p["id"] == req.preset_id), None)
     if not preset:
         raise HTTPException(status_code=404, detail="未找到语音包")
+    payload: Dict[str, Any] = {"type": "voicebox_play", "preset_id": preset["id"]}
+    if target_mid:
+        payload["modem_id"] = target_mid
+    if not await send_to_device(payload):
+        raise HTTPException(503, "设备未连接")
     active_call["note"] = f"使用快捷语音盒：{preset['title']}"
     await emit_log("INFO", "AUDIO", f"注入上行 PCM 快捷语音盒: [{preset['title']}]")
-    await send_to_device({"type": "voicebox_play", "preset_id": preset["id"]})
     return {"ok": True, "preset": preset}
 
 
@@ -1197,14 +1580,24 @@ async def sms_send(req: SmsSendReq, authorization: Optional[str] = Header(defaul
 
     chosen_slot = req.sim_slot if req.sim_slot is not None else int(settings.get("default_sms_slot") or settings.get("active_sim_slot") or 1)
     require_slot(chosen_slot)
+    target_modem = resolve_slot_modem(chosen_slot)
     if chosen_slot != int(settings.get("active_sim_slot", 1)):
         await switch_modem(chosen_slot)
         settings = db.set_setting("active_sim_slot", chosen_slot)
+        if target_modem:
+            settings = db.set_setting("active_modem_id", target_modem["modem_id"])
         await broadcast_clients("settings", settings)
-    sent = await send_to_device({
-        "type": "sms_send", "phone": phone, "content": content,
-        "sim_slot": chosen_slot, "attachment_file": req.attachment_file,
-    })
+    sms_payload: Dict[str, Any] = {
+        "type": "sms_send",
+        "phone": phone,
+        "content": content,
+        "sim_slot": chosen_slot,
+        "attachment_file": req.attachment_file,
+    }
+    if target_modem:
+        sms_payload["modem_id"] = target_modem["modem_id"]
+        sms_payload["vendor_type"] = target_modem["vendor_type"]
+    sent = await send_to_device(sms_payload)
     if not sent:
         raise HTTPException(503, "设备未连接")
 
@@ -1542,11 +1935,12 @@ async def api_softrouter_action(action: str, authorization: Optional[str] = Head
 async def api_softrouter_wol(req: WolReq, authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
     mac = req.mac.strip().upper()
-    if not mac:
-        raise HTTPException(status_code=400, detail="请输入目标主机 MAC 地址")
-    await send_to_device({"type": "wol_magic_packet", "mac": mac})
-    await emit_log("INFO", "SYSTEM", f"[WOL] 已向局域网广播魔术包唤醒 {req.device_name} ({mac})")
-    return {"ok": True, "message": f"已向 {mac} 发送远程开机魔术包"}
+    if not mac or not re.fullmatch(r"([0-9A-F]{2}[:-]){5}[0-9A-F]{2}", mac):
+        raise HTTPException(status_code=400, detail="请输入有效的 MAC 地址")
+    if not await send_to_device({"type": "wol_magic_packet", "mac": mac}):
+        raise HTTPException(503, "设备未连接")
+    await emit_log("INFO", "SYSTEM", f"[WOL] 已提交局域网唤醒包 {req.device_name} ({mac})")
+    return {"ok": True, "message": f"已提交 {mac} 的唤醒请求"}
 
 
 @app.get("/api/softrouter/overview")
@@ -1916,61 +2310,128 @@ async def api_send_at(req: AtCmdReq, authorization: Optional[str] = Header(defau
     cmd = req.command.strip()
     if not cmd:
         raise HTTPException(status_code=400, detail="AT 指令不能为空")
-    ok, resp = await run_at_command(cmd)
-    return {"ok": ok, "command": cmd, "response": resp}
+    target_mid = req.modem_id or (db.get_all_settings().get("active_modem_id") or None)
+    if target_mid and not find_modem_by_id(target_mid):
+        target_mid = None
+    ok, resp = await run_at_command(cmd, modem_id=target_mid)
+    if resp == "DEVICE_OFFLINE":
+        raise HTTPException(503, "设备未连接")
+    return {"ok": ok, "command": cmd, "modem_id": target_mid, "response": resp}
 
 
 @app.post("/api/hardware/detect")
 async def api_hardware_detect(req: HwDetectReq, authorization: Optional[str] = Header(default=None)):
-    """Auto-detect Scheme 3 peripherals (USB EC20 array, UAC audio, PCIe Wi-Fi 7, Linux soft-router)."""
+    """Auto-detect Scheme 3 peripherals and independently classify/probe EC20 & DJI 4G modems."""
     verify_auth(authorization)
     now_ts = int(time.time())
-    modems = host_hw.scan_usb_modems(db.list_sim_slots())
-    has_modem = len(modems) >= 1 or device_socket is not None
-    ok_uac = False
-    ok_esim_a = False
-    ok_esim_b = False
-    ok_usb = False
-    if has_modem:
-        ok_uac, _ = await run_at_command("AT+QPCMV?")
-        ok_esim_a, _ = await _probe_esim_scheme("module_native")
-        ok_esim_b, _ = (False, []) if ok_esim_a else await _probe_esim_scheme("card_apdu")
-        ok_usb, _ = await run_at_command('AT+QCFG="usbnet"')
+    # If bridge is connected, request fresh inventory probe first
+    if device_socket is not None:
+        await send_to_device({"type": "modem_rescan"})
+    items = list_all_modems()
+
+    for m in items:
+        mid = m["modem_id"]
+        vtype = m["vendor_type"]
+        probed: Dict[str, bool] = {}
+        if device_socket is not None:
+            # Query model/firmware to distinguish switched 2c7c:0125 (QDC507/DJI vs EC20F)
+            ok_ati, resp_ati = await run_at_command("ATI", modem_id=mid)
+            if ok_ati:
+                mf = mm.parse_model_firmware(resp_ati)
+                if mf["model"]:
+                    m["model"] = mf["model"]
+                if mf["firmware"]:
+                    m["firmware"] = mf["firmware"]
+                vtype = mm.classify_modem(
+                    vid=(m["vid_pid"].split(":")[0] if ":" in m["vid_pid"] else ""),
+                    pid=(m["vid_pid"].split(":")[1] if ":" in m["vid_pid"] else ""),
+                    model=m["model"],
+                    firmware=m["firmware"],
+                )
+                m["vendor_type"] = vtype
+                m["vendor_name"] = mm.vendor_display_name(vtype)
+
+            ok_un, resp_un = await run_at_command('AT+QCFG="usbnet"', modem_id=mid)
+            if ok_un:
+                mode_num = mm.parse_usbnet_mode(resp_un)
+                if mode_num is not None:
+                    m["usbnet_mode"] = mode_num
+                    m["usbnet_label"] = mm.usbnet_label(vtype, mode_num)
+                probed["usbnet_switch"] = True
+
+            if vtype == "ec20":
+                ok_uac, _ = await run_at_command("AT+QPCMV?", modem_id=mid)
+                probed["audio_uac"] = ok_uac
+                probed["voice"] = ok_uac or True
+                ok_esim_a, _ = await run_at_command('AT+QESIM="list"', modem_id=mid)
+                probed["esim_native"] = ok_esim_a
+                if not ok_esim_a:
+                    ok_esim_b, _ = await run_at_command(f'AT+CCHO="{ISDR_AID}"', modem_id=mid)
+                    probed["esim_apdu"] = ok_esim_b
+                    if ok_esim_b:
+                        await run_at_command("AT+CCHC=1", modem_id=mid)
+            else:
+                # DJI cellular module: never falsely probe/enable voice UAC or QDSIM
+                probed["voice"] = False
+                probed["audio_uac"] = False
+                probed["qdsim"] = False
+                probed["esim_native"] = False
+                ok_esim_b, _ = await run_at_command(f'AT+CCHO="{ISDR_AID}"', modem_id=mid)
+                probed["esim_apdu"] = ok_esim_b
+                if ok_esim_b:
+                    await run_at_command("AT+CCHC=1", modem_id=mid)
+
+            m["status"] = "online"
+        m["capabilities"] = mm.build_capabilities(vtype, probed or None)
+        m["usbnet_modes"] = mm.usbnet_modes_for(vtype)
+        modem_registry[mid] = m
+
+    if items:
+        slots = _sync_inventory_to_slots(items)
+        await broadcast_clients("sim_slots", slots)
+        cur_active_mid = str(db.get_all_settings().get("active_modem_id") or "")
+        if not cur_active_mid or cur_active_mid not in {m["modem_id"] for m in items}:
+            # Prefer EC20 as default active modem when both EC20 and DJI coexist (so voice works out of the box)
+            preferred = next((m for m in items if m["vendor_type"] == "ec20"), items[0])
+            db.set_setting("active_modem_id", preferred["modem_id"])
+            if preferred.get("slot_id"):
+                db.set_setting("active_sim_slot", int(preferred["slot_id"]))
+
     has_ext_wifi = bool(list(Path("/sys/class/net").glob("wl*"))) if Path("/sys/class/net").exists() else False
-    caps = {
-        "usb_modems": has_modem,
-        "usb_audio_uac": ok_uac,
-        "multi_sim_mux": len(modems) >= 2,
-        "esim": bool(ok_esim_a or ok_esim_b),
-        "ext_wifi_module": has_ext_wifi,
-        "usb_tethering": ok_usb,
-        "soft_router": True,
-        "last_checked_at": now_ts,
-    }
-    found = [k for k, v in caps.items() if v is True]
-    await emit_log("INFO", "SYSTEM", f"[方案3外设重检] 检测到 {len(modems)} 路 EC20 USB 模组，可用能力: {', '.join(found) or '基础软路由'}")
+    caps = _aggregate_hw_caps(items, has_ext_wifi=has_ext_wifi, now_ts=now_ts)
+    ec20_cnt = sum(1 for m in items if m["vendor_type"] == "ec20")
+    dji_cnt = sum(1 for m in items if m["vendor_type"] == "dji")
+    await emit_log("INFO", "SYSTEM", f"[外设重检] 检测到 {len(items)} 个模组（EC20: {ec20_cnt}，DJI 4G: {dji_cnt}）")
 
     updated = db.set_setting("hw_capabilities", caps)
     await broadcast_clients("settings", updated)
-    return {"ok": True, "capabilities": caps, "settings": updated}
+    await broadcast_clients("modems_updated", {"modems": list_all_modems()})
+    return {"ok": True, "capabilities": caps, "modems": list_all_modems(), "settings": updated}
 
 
 @app.post("/api/hardware/modem/{modem_id}/power-cycle")
-async def api_modem_power_cycle(modem_id: int, authorization: Optional[str] = Header(default=None)):
+async def api_modem_power_cycle(modem_id: str, authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
     raise HTTPException(501, "当前设备未提供端口供电控制")
 
 
 @app.post("/api/hardware/action/{action}")
-async def api_hardware_action(action: str, authorization: Optional[str] = Header(default=None)):
+async def api_hardware_action(action: str, modem_id: Optional[str] = Query(default=None), authorization: Optional[str] = Header(default=None)):
     verify_auth(authorization)
     if action == "soft_reboot_ec20":
-        ok, reply = await run_at_command("AT+CFUN=1,1")
+        target_mid = modem_id or (db.get_all_settings().get("active_modem_id") or None)
+        ok, reply = await run_at_command("AT+CFUN=1,1", modem_id=target_mid)
         if not ok or not has_at_ok(reply):
             raise HTTPException(503, "未收到设备确认，请检查连接")
-        desc = "设备已接受重启指令"
+        desc = "模组已接受重启指令"
     elif action == "scan_usb_modems":
-        desc = f"检测到 {len(host_hw.scan_usb_modems())} 个可见模组串口"
+        if device_socket is not None:
+            await send_to_device({"type": "modem_rescan"})
+        found = list_all_modems()
+        ec20_cnt = sum(1 for m in found if m["vendor_type"] == "ec20")
+        dji_cnt = sum(1 for m in found if m["vendor_type"] == "dji")
+        desc = f"检测到 {len(found)} 个模组（EC20: {ec20_cnt}，DJI 4G: {dji_cnt}）"
+        return {"ok": True, "message": desc, "modems": found}
     elif action == "prune_recordings":
         n = db.prune_old_recordings(int(db.get_all_settings().get("prune_days", 30)))
         desc = f"已清理过期录音 {n} 条"
@@ -2132,7 +2593,7 @@ async def ws_device(websocket: WebSocket, token: Optional[str] = Query(default=N
         return
     await websocket.accept()
     device_socket = websocket
-    await emit_log("INFO", "SYSTEM", "宿主机硬件守护进程 + 多路 EC20 已接入桥接通道，正在下发全量配置...")
+    await emit_log("INFO", "SYSTEM", "宿主机硬件守护进程已接入桥接通道，正在下发全量配置...")
     await send_to_device({"type": "config_bulk_sync", "settings": db.get_all_settings()})
     try:
         while True:
@@ -2153,23 +2614,83 @@ async def ws_device(websocket: WebSocket, token: Optional[str] = Query(default=N
                 etype = data.get("type")
                 if etype == "at_rx":
                     line = str(data.get("line", ""))
-                    await emit_log("AT_RX", "AT", "收到设备响应")
-                    # Resolve pending AT future when EC20 finishes with OK / ERROR
-                    if pending_at_futures and (has_at_ok(line) or "ERROR" in line.upper()):
+                    req_id = str(data.get("request_id") or "")
+                    req_mid = data.get("modem_id")
+                    await emit_log("AT_RX", "AT", f"收到设备响应 [{req_mid}]" if req_mid else "收到设备响应")
+                    if req_id and req_id in pending_at_by_id:
+                        fut = pending_at_by_id.pop(req_id)
+                        if fut in pending_at_futures:
+                            pending_at_futures.remove(fut)
+                        if not fut.done():
+                            fut.set_result(line)
+                    elif pending_at_futures and (has_at_ok(line) or "ERROR" in line.upper()):
                         fut = pending_at_futures.pop(0)
                         if not fut.done():
                             fut.set_result(line)
+                elif etype == "modem_inventory":
+                    raw_list = data.get("modems") or []
+                    new_map: Dict[str, Dict[str, Any]] = {}
+                    for idx, raw_m in enumerate(raw_list, start=1):
+                        if not isinstance(raw_m, dict):
+                            continue
+                        norm = _normalize_modem_entry(raw_m, idx)
+                        new_map[norm["modem_id"]] = norm
+                    modem_registry.clear()
+                    modem_registry.update(new_map)
+                    merged_items = list_all_modems()
+                    if merged_items:
+                        slots = _sync_inventory_to_slots(merged_items)
+                        await broadcast_clients("sim_slots", slots)
+                        cur_mid = str(db.get_all_settings().get("active_modem_id") or "")
+                        if not cur_mid or cur_mid not in {m["modem_id"] for m in merged_items}:
+                            pref = next((m for m in merged_items if m["vendor_type"] == "ec20"), merged_items[0])
+                            s_upd = db.set_setting("active_modem_id", pref["modem_id"])
+                            if pref.get("slot_id"):
+                                s_upd = db.set_setting("active_sim_slot", int(pref["slot_id"]))
+                            await broadcast_clients("settings", s_upd)
+                    has_ext_wifi = bool(list(Path("/sys/class/net").glob("wl*"))) if Path("/sys/class/net").exists() else False
+                    caps = _aggregate_hw_caps(merged_items, has_ext_wifi=has_ext_wifi, now_ts=int(time.time()))
+                    updated_s = db.set_setting("hw_capabilities", caps)
+                    await broadcast_clients("settings", updated_s)
+                    await broadcast_clients("modems_updated", {"modems": merged_items})
                 elif etype == "esim_result":
                     future = profile_requests.get(str(data.get("request_id", "")))
                     if future and not future.done() and websocket is device_socket:
                         future.set_result(data)
                 elif etype == "telemetry":
-                    await broadcast_clients("telemetry", {**data, "mode": "hardware", "source": "device"})
+                    mid = str(data.get("modem_id") or "")
+                    if mid:
+                        prev = modem_registry.get(mid, {"modem_id": mid})
+                        sig_fields = {
+                            k: data.get(k)
+                            for k in ("carrier", "csq", "rsrp", "sinr", "band", "bars", "volte", "imei", "iccid", "cell_id", "sim_inserted", "usbnet_mode")
+                            if k in data
+                        }
+                        merged_m = {
+                            **prev,
+                            **{k: data[k] for k in ("vendor_type", "vid_pid", "model", "firmware", "port", "net_iface", "audio_dev", "transport", "status", "usbnet_mode", "capabilities") if k in data},
+                            "signal": {**(prev.get("signal") or {}), **sig_fields},
+                            "updated_at": int(time.time()),
+                        }
+                        modem_registry[mid] = _normalize_modem_entry(merged_m)
+                    active_mid = str(db.get_all_settings().get("active_modem_id") or "")
+                    if not mid or not active_mid or mid == active_mid:
+                        await broadcast_clients("telemetry", {**data, "mode": "hardware", "source": "device"})
                 elif etype == "sms_received":
-                    phone = data.get("phone", "未知")
-                    content = data.get("content", "")
+                    phone = str(data.get("phone", "未知"))
+                    content = str(data.get("content", ""))
+                    rx_slot = int(data.get("sim_slot") or 1)
+                    rx_mid = str(data.get("modem_id") or "")
+                    if rx_mid:
+                        matched_slot = next((s["slot_id"] for s in db.list_sim_slots() if s.get("modem_id") == rx_mid), None)
+                        if matched_slot:
+                            rx_slot = matched_slot
+                    bl = db.match_blacklist(phone, kind="sms")
+                    if bl:
+                        await emit_log("WARN", "SYSTEM", f"黑名单拦截短信 ({bl['pattern']}): {phone}")
+                        continue
                     silent = await evaluate_sms_rules(phone, content)
-                    sms = db.add_sms(phone, "in", content, is_read=(1 if silent else 0))
+                    sms = db.add_sms(phone, "in", content, is_read=(1 if silent else 0), sim_slot=rx_slot)
                     await broadcast_clients("sms_new", sms)
                     if not silent:
                         asyncio.create_task(dispatch_webhook("收到新短信", f"{sms['phone']}: {sms['content']}"))
@@ -2181,12 +2702,40 @@ async def ws_device(websocket: WebSocket, token: Optional[str] = Query(default=N
                     if data.get("phone", active_call["phone"]) == active_call["phone"]:
                         await finish_call()
                 elif etype == "call_incoming":
-                    phone = data.get("phone", "未知号码")
+                    phone = str(data.get("phone", "未知号码"))
+                    in_mid = str(data.get("modem_id") or "")
+                    in_slot = int(data.get("sim_slot") or 1)
+                    if in_mid:
+                        matched_slot = next((s["slot_id"] for s in db.list_sim_slots() if s.get("modem_id") == in_mid), None)
+                        if matched_slot:
+                            in_slot = matched_slot
                     cmap = db.get_contact_map()
                     contact = cmap.get(phone)
                     settings = db.get_all_settings()
-                    if (contact and contact.get("tag") == "blocked") or (settings.get("block_unknown_calls") and not contact):
-                        await send_to_device({"type": "call_hangup"})
+                    bl_hit = db.match_blacklist(phone, kind="call")
+                    if bl_hit or (contact and contact.get("tag") == "blocked"):
+                        reason = f"黑名单 ({bl_hit['pattern']})" if bl_hit else "黑名单自动拦截"
+                        hang_payload: Dict[str, Any] = {"type": "call_hangup"}
+                        if in_mid:
+                            hang_payload["modem_id"] = in_mid
+                        await send_to_device(hang_payload)
+                        db.add_call_record(phone, "missed", 0, None, reason)
+                        await broadcast_clients("calls_updated", {})
+                        continue
+                    if settings.get("block_overseas_calls") and phone.startswith("+") and not phone.startswith("+86"):
+                        if not (contact and contact.get("tag") == "vip"):
+                            hang_payload = {"type": "call_hangup"}
+                            if in_mid:
+                                hang_payload["modem_id"] = in_mid
+                            await send_to_device(hang_payload)
+                            db.add_call_record(phone, "missed", 0, None, "境外来电自动拦截")
+                            await broadcast_clients("calls_updated", {})
+                            continue
+                    if settings.get("block_unknown_calls") and not contact:
+                        hang_payload = {"type": "call_hangup"}
+                        if in_mid:
+                            hang_payload["modem_id"] = in_mid
+                        await send_to_device(hang_payload)
                         db.add_call_record(phone, "missed", 0, None, "防骚扰自动拦截")
                         await broadcast_clients("calls_updated", {})
                         continue
@@ -2202,6 +2751,8 @@ async def ws_device(websocket: WebSocket, token: Optional[str] = Query(default=N
                             "answered_at": 0,
                             "pcm_chunks": bytearray(),
                             "is_voicemail": False,
+                            "modem_id": in_mid,
+                            "sim_slot": in_slot,
                         }
                     )
                     await broadcast_clients("call_state", _public_call_state())
@@ -2212,9 +2763,11 @@ async def ws_device(websocket: WebSocket, token: Optional[str] = Query(default=N
     finally:
         if device_socket is websocket:
             device_socket = None
-            for fut in pending_at_futures:
+            modem_registry.clear()
+            for fut in list(pending_at_by_id.values()) + list(pending_at_futures):
                 if not fut.done():
                     fut.set_result("ERROR")
+            pending_at_by_id.clear()
             pending_at_futures.clear()
             for future in profile_requests.values():
                 if not future.done():

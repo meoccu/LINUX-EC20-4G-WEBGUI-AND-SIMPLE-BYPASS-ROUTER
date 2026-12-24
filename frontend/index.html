@@ -543,7 +543,7 @@
         </div>
         <div class="glass-card settings-group">
           <div class="setting-row"><div class="setting-title">4G 射频总开关</div><apple-switch data-setting="radio_enabled"></apple-switch></div>
-          <div class="setting-row"><div class="setting-title">VoLTE 高清语音</div><apple-switch data-setting="volte_enabled"></apple-switch></div>
+          <div class="setting-row" data-voice-only="1"><div class="setting-title">VoLTE 高清语音</div><apple-switch data-setting="volte_enabled"></apple-switch></div>
           <div class="setting-row"><div class="setting-title">锁定纯 4G（LTE Only）</div><apple-switch data-setting="lte_only"></apple-switch></div>
           <div class="setting-row"><div class="setting-title">蜂窝移动数据</div><apple-switch data-setting="data_enabled"></apple-switch></div>
           <div class="setting-row"><div class="setting-title">数据漫游</div><apple-switch data-setting="roaming_enabled" accent="blue"></apple-switch></div>
@@ -778,35 +778,35 @@
           </div>
         </div>
 
-        <div class="section-label"><span>USB 接入的 EC20 模组阵列</span><button class="glass-pill-btn sm" data-hw-action="scan_usb_modems">扫描串口</button></div>
+        <div class="section-label"><span>USB 接入的 4G 模组</span><button class="glass-pill-btn sm" data-hw-action="scan_usb_modems">扫描串口</button></div>
         <div class="glass-card settings-group" id="usbModemArrayList"></div>
 
-        <div class="section-label"><span>EC20 USB 驱动与语音通道</span></div>
+        <div class="section-label"><span id="modemDriverSectionTitle">USB 驱动与语音通道</span></div>
         <div class="glass-card settings-group">
           <div class="setting-row">
-            <div class="setting-title">USB 网卡拨号驱动</div>
-            <select class="glass-input" data-select="ec20_usb_driver" style="width:auto;padding:7px 10px;">
+            <div class="setting-title">USB 网卡拨号模式</div>
+            <select class="glass-input" data-select="ec20_usb_driver" id="usbDriverSelect" style="width:auto;padding:7px 10px;">
               <option value="qmi">QMI (高吞吐)</option>
               <option value="ecm">ECM (Linux 免驱)</option>
               <option value="mbim">MBIM</option>
               <option value="rndis">RNDIS</option>
             </select>
           </div>
-          <div class="setting-row">
+          <div class="setting-row" data-voice-only="1">
             <div class="setting-title">语音硬件通道</div>
             <select class="glass-input" data-select="ec20_audio_mode" style="width:auto;padding:7px 10px;">
               <option value="usb_uac">USB UAC 音频 (QPCMV)</option>
               <option value="alsa_direct">ALSA 声卡直通</option>
             </select>
           </div>
-          <div class="setting-row"><div class="setting-title">16kHz 宽带高清语音</div><apple-switch data-setting="wideband_16k"></apple-switch></div>
-          <div class="setting-row"><div class="setting-title">硬件回声消除（QEEC）</div><apple-switch data-setting="hw_echo_cancel"></apple-switch></div>
+          <div class="setting-row" data-voice-only="1"><div class="setting-title">16kHz 宽带高清语音</div><apple-switch data-setting="wideband_16k"></apple-switch></div>
+          <div class="setting-row" data-voice-only="1"><div class="setting-title">硬件回声消除（QEEC）</div><apple-switch data-setting="hw_echo_cancel"></apple-switch></div>
           <div class="setting-row"><div class="setting-title">模组低功耗休眠（QSCLK）</div><apple-switch data-setting="ec20_sleep_mode"></apple-switch></div>
-          <div class="setting-row range-row">
+          <div class="setting-row range-row" data-voice-only="1">
             <div class="range-head"><span>听筒增益</span><span id="valSpeakerGain">4 / 5</span></div>
             <input type="range" class="glass-range" min="0" max="5" step="1" data-range="speaker_gain" />
           </div>
-          <div class="setting-row range-row">
+          <div class="setting-row range-row" data-voice-only="1">
             <div class="range-head"><span>麦克风增益</span><span id="valMicGain">3 / 5</span></div>
             <input type="range" class="glass-range" min="0" max="5" step="1" data-range="mic_gain" />
           </div>
@@ -872,7 +872,7 @@
               上传升级包
               <input type="file" id="otaFileInput" accept=".bin,.zip,.tar.gz,.img" hidden />
             </label>
-            <button class="glass-pill-btn sm" data-hw-action="soft_reboot_ec20">重启 EC20</button>
+            <button class="glass-pill-btn sm" data-hw-action="soft_reboot_ec20">重启当前模组</button>
           </div>
         </div>
       </div>
@@ -1008,8 +1008,9 @@
           </div>
           <div class="log-console" id="logConsole"></div>
 
-          <div style="display:flex;gap:8px;">
-            <input class="glass-input" id="atCmdInput" placeholder="AT+CSQ" style="font-family:monospace;padding:9px 12px;" />
+          <div style="display:flex;gap:8px;align-items:center;">
+            <select class="glass-input" id="atModemSelect" style="width:auto;max-width:130px;padding:8px 8px;font-size:12px;" hidden></select>
+            <input class="glass-input" id="atCmdInput" placeholder="AT+CSQ" style="font-family:monospace;padding:9px 12px;flex:1;" />
             <button class="glass-pill-btn primary sm" id="btnSendAt">发送</button>
           </div>
           <div class="at-quick-chips">
@@ -1042,7 +1043,7 @@
           <div class="setting-row"><span>主机温度与负载</span><strong id="aboutHostInfo" style="font-family:monospace;">--</strong></div>
           <div class="setting-row"><span>IMEI</span><strong class="sensitive-val" id="hwImei" style="font-family:monospace;">--</strong></div>
           <div class="setting-row"><span>ICCID</span><strong class="sensitive-val" id="hwIccid" style="font-family:monospace;">--</strong></div>
-          <div class="setting-row"><span>基站 / EC20 固件</span><strong id="hwCellFw" style="font-family:monospace;">--</strong></div>
+          <div class="setting-row"><div class="setting-title">基站 / 模组固件</div><strong id="hwCellFw" style="font-family:monospace;">--</strong></div>
         </div>
 
 

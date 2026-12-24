@@ -30,6 +30,7 @@
     call: { state: 'idle' },
     callSubMode: 'none', // 'none' | 'dtmf' | 'voicebox'
     simSlots: [],
+    modems: [],
     esimProfiles: [],
     contacts: [],
     conversations: [],
@@ -239,9 +240,11 @@
     const data = await api('/api/status');
     state.voicebox = data.voicebox || [];
     state.simSlots = data.sim_slots || [];
+    state.modems = data.modems || (data.telemetry && data.telemetry.modems) || [];
     state.esimProfiles = data.esim_profiles || [];
     renderVoicebox();
     renderSimSlots();
+    renderModemControls();
     renderEsimProfiles();
     renderAdaptiveDialButtons();
     renderChatSimPicker();
@@ -336,7 +339,9 @@
     $('#badgeNetworkHub').textContent = s.radio_enabled === false ? '飞行模式' : (roleMap[s.sr_role] || '');
 
     // Update category badges
-    $('#badgeCellular').textContent = s.radio_enabled ? (s.volte_enabled ? '4G VoLTE' : '4G') : '飞行模式';
+    const activeModem = getActiveModem();
+    const activeVoiceOk = !activeModem || activeModem.capabilities?.voice !== false;
+    $('#badgeCellular').textContent = s.radio_enabled ? (activeVoiceOk && s.volte_enabled ? '4G VoLTE' : '4G') : '飞行模式';
     $('#badgeMultisim').textContent = `主卡槽 ${s.active_sim_slot || 1}`;
     const esimMap = { module_native: '方案 A · 独立模组', card_apdu: '方案 B · 实体可写卡' };
     const resolvedTxt = esimMap[s.esim_resolved_mode] || '待探测';
@@ -354,8 +359,200 @@
 
     if (!state.currentChatPhone) state.chatSimSlot = Number(s.default_sms_slot || s.active_sim_slot || 1);
     applyHardwareCapabilities(s);
+    renderModemControls();
     renderAdaptiveDialButtons();
     renderChatSimPicker();
+  }
+
+  function getActiveModem() {
+    const list = state.modems || [];
+    if (!list.length) return null;
+    const mid = state.settings.active_modem_id;
+    if (mid) {
+      const hit = list.find((m) => m.modem_id === mid);
+      if (hit) return hit;
+    }
+    const activeSlot = Number(state.settings.active_sim_slot || 1);
+    const bySlot = list.find((m) => Number(m.slot_id) === activeSlot);
+    return bySlot || list[0];
+  }
+
+  function slotVendorType(slot) {
+    if (!slot) return 'ec20';
+    if (slot.modem_id) {
+      const m = (state.modems || []).find((x) => x.modem_id === slot.modem_id);
+      if (m && m.vendor_type) return m.vendor_type;
+    }
+    return slot.vendor_type || 'ec20';
+  }
+
+  function slotSupportsVoice(slot) {
+    if (!slot) return true;
+    if (slot.modem_id) {
+      const m = (state.modems || []).find((x) => x.modem_id === slot.modem_id);
+      if (m && m.capabilities && typeof m.capabilities.voice === 'boolean') return m.capabilities.voice;
+    }
+    if (slot.capabilities && typeof slot.capabilities.voice === 'boolean') return slot.capabilities.voice;
+    return slotVendorType(slot) !== 'dji';
+  }
+
+  function renderModemControls() {
+    const active = getActiveModem();
+    const list = state.modems || [];
+    const hasAnyVoice = !list.length || list.some((m) => m.capabilities?.voice !== false);
+    const vtype = active?.vendor_type || 'ec20';
+
+    // Update USB driver select options according to active modem vendor
+    const drvSel = $('#usbDriverSelect');
+    if (drvSel) {
+      const modes = vtype === 'dji'
+        ? [
+            ['dji', '短信/AT 私有模式 (0)'],
+            ['rndis', 'USB 网卡模式 (1)'],
+            ['ecm', 'CDC-ECM (2)'],
+            ['ncm', 'CDC-NCM (3)'],
+            ['mbim', 'MBIM (4)'],
+          ]
+        : [
+            ['qmi', 'QMI (高吞吐)'],
+            ['ecm', 'ECM (Linux 免驱)'],
+            ['mbim', 'MBIM'],
+            ['rndis', 'RNDIS'],
+          ];
+      const sig = `${vtype}:${active?.usbnet_mode ?? 'u'}:${modes.map((x) => x[0]).join(',')}`;
+      if (drvSel.dataset.modeSig !== sig) {
+        drvSel.dataset.modeSig = sig;
+        const placeholder = active && active.usbnet_mode == null ? '<option value="" disabled selected>未读取</option>' : '';
+        drvSel.innerHTML = placeholder + modes.map(([k, lbl]) => `<option value="${k}">${escapeHtml(lbl)}</option>`).join('');
+      }
+      const modeMap = Object.fromEntries(modes.map(([k], i) => [i, k]));
+      if (active && active.usbnet_mode != null && modeMap[active.usbnet_mode]) {
+        drvSel.value = modeMap[active.usbnet_mode];
+      } else if (active && active.usbnet_mode == null) {
+        drvSel.value = '';
+      } else {
+        const curVal = String(state.settings.ec20_usb_driver || '');
+        if ([...drvSel.options].some((o) => o.value === curVal)) drvSel.value = curVal;
+      }
+    }
+
+    const titleEl = $('#modemDriverSectionTitle');
+    if (titleEl) {
+      if (vtype === 'dji' && !hasAnyVoice) titleEl.textContent = 'DJI 4G USB 模式（无语音通道）';
+      else if (list.some((m) => m.vendor_type === 'dji') && list.some((m) => m.vendor_type === 'ec20')) titleEl.textContent = 'USB 驱动与语音通道（混合模式）';
+      else titleEl.textContent = 'USB 驱动与语音通道';
+    }
+
+    // Disable voice-only controls strictly when no voice-capable modem exists
+    $$('[data-voice-only="1"]').forEach((row) => {
+      const sw = row.querySelector('apple-switch');
+      const ctrl = row.querySelector('select, input');
+      const off = !hasAnyVoice;
+      row.style.opacity = off ? '0.48' : '';
+      if (sw) sw.disabled = off;
+      if (ctrl) ctrl.disabled = off;
+    });
+
+    // Populate AT terminal modem selector
+    const atSel = $('#atModemSelect');
+    if (atSel) {
+      if (list.length >= 1) {
+        const prev = atSel.value;
+        atSel.hidden = false;
+        atSel.innerHTML = list
+          .map((m) => `<option value="${escapeHtml(m.modem_id)}">${escapeHtml(m.vendor_name || (m.vendor_type === 'dji' ? 'DJI 4G' : 'EC20'))} #${m.id}</option>`)
+          .join('');
+        if (prev && list.some((m) => m.modem_id === prev)) atSel.value = prev;
+        else if (active) atSel.value = active.modem_id;
+      } else {
+        atSel.hidden = true;
+      }
+    }
+
+    // Render multi-vendor modem array list
+    const arrBox = $('#usbModemArrayList');
+    if (!arrBox) return;
+    if (!list.length) {
+      arrBox.innerHTML = emptyList('暂未检测到 USB 模组');
+      return;
+    }
+    arrBox.innerHTML = list
+      .map((m) => {
+        const isDji = m.vendor_type === 'dji';
+        const vendorTag = `<span class="dir-tag ${isDji ? 'voicemail' : 'in'}">${isDji ? 'DJI 4G' : 'EC20'}</span>`;
+        const statusTag = `<span class="dir-tag ${m.status === 'online' ? 'in' : 'missed'}">${m.status === 'online' ? '在线' : '待机'}</span>`;
+        const caps = m.capabilities || {};
+        const capLabels = [
+          caps.voice && '语音',
+          caps.sms && '短信',
+          caps.data && '数据',
+          caps.audio_uac && 'UAC',
+          (caps.esim_apdu || caps.esim_native) && 'eSIM',
+        ].filter(Boolean).join(' · ');
+        const modes = Array.isArray(m.usbnet_modes) ? m.usbnet_modes : [];
+        const modeOpts = modes
+          .map((opt) => `<option value="${opt.code}" ${m.usbnet_mode === opt.code ? 'selected' : ''}>${escapeHtml(opt.label)}</option>`)
+          .join('');
+        const subMeta = [m.vid_pid, m.transport, m.port, m.net_iface !== '—' && m.net_iface, (!isDji && m.audio_dev !== '—') && m.audio_dev].filter(Boolean).join(' · ');
+        return `
+          <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div class="setting-info" style="min-width:0;">
+                <div class="setting-title">${escapeHtml(m.model || (isDji ? 'DJI Cellular' : 'Quectel EC20'))} ${vendorTag} ${statusTag}</div>
+                <div class="setting-desc" style="font-family:monospace;">${escapeHtml(subMeta)}</div>
+                <div class="setting-desc">${escapeHtml(capLabels || '待探测')}${m.firmware ? ` · ${escapeHtml(m.firmware)}` : ''}</div>
+              </div>
+              <button class="glass-pill-btn sm" data-modem-reboot="${escapeHtml(m.modem_id)}">重启</button>
+            </div>
+            ${modes.length ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span style="font-size:12px;color:var(--text-muted);">USB 模式</span>
+              <select class="glass-input" data-modem-usbnet="${escapeHtml(m.modem_id)}" data-prev-mode="${m.usbnet_mode ?? ''}" style="width:auto;padding:5px 8px;font-size:12px;">
+                ${m.usbnet_mode == null ? '<option value="" selected disabled>未读取</option>' : ''}
+                ${modeOpts}
+              </select>
+            </div>` : ''}
+          </div>`;
+      })
+      .join('');
+
+    arrBox.querySelectorAll('[data-modem-usbnet]').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const mid = sel.dataset.modemUsbnet;
+        const prev = sel.dataset.prevMode;
+        const nextMode = Number(sel.value);
+        sel.disabled = true;
+        try {
+          const res = await api(`/api/modems/${encodeURIComponent(mid)}/usbnet`, {
+            method: 'POST',
+            body: JSON.stringify({ mode: nextMode }),
+          });
+          sel.dataset.prevMode = String(nextMode);
+          showToast(res.message || 'USB 模式已切换');
+          loadStatus();
+        } catch (err) {
+          sel.value = prev;
+          showToast(err.message);
+        } finally {
+          sel.disabled = false;
+        }
+      });
+    });
+
+    arrBox.querySelectorAll('[data-modem-reboot]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mid = btn.dataset.modemReboot;
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/modems/${encodeURIComponent(mid)}/reboot`, { method: 'POST' });
+          showToast(res.message || '已下发重启指令');
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
   }
 
   function applyHardwareCapabilities(s) {
@@ -374,7 +571,9 @@
     const capBox = $('#hwCapBadges');
     if (capBox) {
       const labels = [
-        ['usb_modems', '多路 EC20 USB'],
+        ['usb_modems', 'USB 模组'],
+        ['ec20_modems', 'EC20'],
+        ['dji_modems', 'DJI 4G'],
         ['usb_audio_uac', 'UAC 语音'],
         ['multi_sim_mux', '多卡并行'],
         ['esim', 'eSIM'],
@@ -415,6 +614,7 @@
         if (msg.event === 'telemetry') updateTelemetryUI(msg.data);
         else if (msg.event === 'settings') applySettings(msg.data);
         else if (msg.event === 'sim_slots') { state.simSlots = msg.data; renderSimSlots(); renderAdaptiveDialButtons(); renderChatSimPicker(); }
+        else if (msg.event === 'modems_updated') { state.modems = msg.data?.modems || []; renderModemControls(); renderSimSlots(); renderAdaptiveDialButtons(); renderChatSimPicker(); }
         else if (msg.event === 'agh_updated') { state.agh = msg.data; renderSoftRouterUI(); }
         else if (msg.event === 'hotspot_updated') { if (msg.data?.clients) { state.hotspotClients = msg.data.clients; renderHotspot(); } }
         else if (msg.event === 'call_state') updateCallUI(msg.data);
@@ -493,12 +693,14 @@
       }
     }
     const recent = state.lastDevice?.data || {};
+    const activeModem = getActiveModem();
+    const activeLabel = activeModem ? (activeModem.vendor_name || (activeModem.vendor_type === 'dji' ? 'DJI 4G' : 'EC20')) : 'EC20';
     t = {
-      ...t, carrier: recent.carrier || (t.online ? 'EC20' : '等待接入 EC20'),
+      ...t, carrier: recent.carrier || (t.online ? activeLabel : '等待接入模组'),
       bars: recent.bars, volte: recent.volte, rsrp: recent.rsrp, csq: recent.csq,
       sinr: recent.sinr, band: recent.band, rsrp_history: recent.rsrp_history,
       usb_5v: recent.usb_5v, latency_ms: recent.latency_ms, temp_c: recent.temp_c,
-      imei: recent.imei, iccid: recent.iccid, cell_id: recent.cell_id, ec20_fw: recent.ec20_fw
+      imei: recent.imei, iccid: recent.iccid, cell_id: recent.cell_id, ec20_fw: recent.ec20_fw || recent.firmware
     };
     state.telemetry = t;
     const measure = (value, unit) => Number.isFinite(value) ? value + unit : '—';
@@ -532,20 +734,10 @@
       $('#aboutHostInfo').textContent = `${measure(t.host_temp_c || null, '°C')} · 负载估算 ${measure(t.cpu_pct, '%')}`;
     }
 
-    // Render Scheme 3 Multi-EC20 USB Modem Array in Settings -> Hardware
-    const arrBox = $('#usbModemArrayList');
-    if (arrBox && Array.isArray(t.modems)) {
-      arrBox.innerHTML = t.modems
-        .map(
-          (m) => `
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-title">EC20 #${m.id} <span class="dir-tag ${m.status === 'online' ? 'in' : 'missed'}">${m.status === 'online' ? '在线' : '待机'}</span></div>
-              <div class="setting-desc" style="font-family:monospace;">${escapeHtml(m.port)} · ${escapeHtml(m.net_iface)} · ${escapeHtml(m.audio_dev)}</div>
-            </div>
-          </div>`
-        )
-        .join('');
+    // Sync multi-vendor EC20 / DJI USB modem array list
+    if (Array.isArray(t.modems)) {
+      state.modems = t.modems;
+      renderModemControls();
     }
 
     const hist = t.rsrp_history || [];
@@ -785,12 +977,13 @@
   });
 
   // ---------- TAB 1: DIALER (Adaptive Single / Multi-SIM Call Buttons!) ----------
-  function availableSlots() {
-    const enabled = state.simSlots.filter(s => s.enabled && (s.slot_id !== 3 || state.settings.esim_enabled !== false));
+  function availableSlots(purpose = 'all') {
+    const enabled = state.simSlots.filter((s) => s.enabled && (s.slot_id !== 3 || state.settings.esim_enabled !== false));
+    const filtered = purpose === 'voice' ? enabled.filter((s) => slotSupportsVoice(s)) : enabled;
     const multi = state.settings.multi_sim_enabled !== false && state.settings.hw_capabilities?.multi_sim_mux !== false;
-    if (multi) return enabled;
-    const active = enabled.find(s => s.slot_id === Number(state.settings.active_sim_slot));
-    return active ? [active] : enabled.slice(0, 1);
+    if (multi) return filtered;
+    const active = filtered.find((s) => s.slot_id === Number(state.settings.active_sim_slot));
+    return active ? [active] : filtered.slice(0, 1);
   }
 
   function preferredSlot(slots, selection) {
@@ -798,21 +991,38 @@
       .map(Number).find(id => slots.some(s => s.slot_id === id));
   }
 
-  function slotName(id) { return id === 3 ? 'eSIM' : `SIM ${id}`; }
+  function slotName(id) {
+    if (id === 3) return 'eSIM';
+    const slot = state.simSlots.find((s) => s.slot_id === id);
+    if (slot && slotVendorType(slot) === 'dji') return `DJI ${id}`;
+    return `SIM ${id}`;
+  }
 
   function renderAdaptiveDialButtons() {
-    const valid = new Set(availableSlots().map(slot => slot.slot_id));
-    for (const option of $$('select[data-select="default_voice_slot"] option, select[data-select="default_sms_slot"] option')) {
-      option.disabled = Number(option.value) !== 0 && !valid.has(Number(option.value));
+    const allEnabled = availableSlots('sms');
+    const validSms = new Set(allEnabled.map((slot) => slot.slot_id));
+    const validVoice = new Set(availableSlots('voice').map((slot) => slot.slot_id));
+    for (const option of $$('select[data-select="default_voice_slot"] option')) {
+      const val = Number(option.value);
+      const slot = state.simSlots.find((s) => s.slot_id === val);
+      const noVoice = val !== 0 && slot && !slotSupportsVoice(slot);
+      option.disabled = val !== 0 && !validVoice.has(val);
+      if (!option.dataset.label) option.dataset.label = option.textContent;
+      option.textContent = option.dataset.label + (noVoice ? '（不支持通话）' : option.disabled ? '（不可用）' : '');
+    }
+    for (const option of $$('select[data-select="default_sms_slot"] option')) {
+      const val = Number(option.value);
+      option.disabled = val !== 0 && !validSms.has(val);
       if (!option.dataset.label) option.dataset.label = option.textContent;
       option.textContent = option.dataset.label + (option.disabled ? '（不可用）' : '');
     }
     const wrap = $('#dialCallButtonsWrap');
     if (!wrap) return;
-    const enabledSlots = availableSlots();
+    const enabledSlots = availableSlots('voice');
     const defaultSlot = enabledSlots.some(s => s.slot_id === Number(state.settings.default_voice_slot)) ? Number(state.settings.default_voice_slot) : 0;
     if (!enabledSlots.length || state.settings.radio_enabled === false) {
-      wrap.innerHTML = `<button class="glass-pill-btn" id="fixDial">${state.settings.radio_enabled === false ? '飞行模式' : '选择 SIM 卡'}</button>`;
+      const onlyData = state.settings.radio_enabled !== false && allEnabled.length > 0 && !enabledSlots.length;
+      wrap.innerHTML = `<button class="glass-pill-btn" id="fixDial">${state.settings.radio_enabled === false ? '飞行模式' : onlyData ? '当前仅数据模块（不支持通话）' : '选择 SIM 卡'}</button>`;
       $('#fixDial').onclick = () => {
         switchTab('settings');
         openSettingsSubpage(state.settings.radio_enabled === false ? 'sub-cellular' : 'sub-multisim');
@@ -912,8 +1122,8 @@
   async function dialPhone(phone, simSlot = null) {
     if (dialing || state.call.state !== 'idle') return;
     if (state.settings.radio_enabled === false) return showToast('请先关闭飞行模式');
-    const slots = availableSlots();
-    if (!slots.length) return showToast('请先启用 SIM 卡');
+    const slots = availableSlots('voice');
+    if (!slots.length) return showToast('当前没有支持语音通话的模组');
     if (simSlot && !slots.some(s => s.slot_id === simSlot)) return showToast('所选卡槽不可用');
     const target = (phone || state.dialInput).trim();
     if (!target || target === '+') return showToast('请输入号码');
@@ -1288,7 +1498,7 @@
   function renderChatSimPicker() {
     const box = $('#chatSimSelector');
     if (!box) return;
-    const slots = availableSlots();
+    const slots = availableSlots('sms');
     state.chatSimSlot = preferredSlot(slots, state.chatSimSlot) || 0;
     if (!slots.length) {
       box.hidden = false;
@@ -1517,7 +1727,7 @@
 
   $('#btnNewSms').addEventListener('click', () => {
     let newAttach = null;
-    const slots = availableSlots();
+    const slots = availableSlots('sms');
     const selected = preferredSlot(slots, state.settings.default_sms_slot);
     const slotOpts = slots
       .map((s) => `<option value="${s.slot_id}" ${s.slot_id === selected ? 'selected' : ''}>${s.slot_id === 3 ? 'eSIM' : `SIM ${s.slot_id}`}${s.carrier ? ` (${escapeHtml(s.carrier)})` : ''}</option>`)
@@ -1793,17 +2003,22 @@
     const activeId = Number(state.settings.active_sim_slot || 1);
     box.innerHTML = state.simSlots
       .map(
-        (s) => `
+        (s) => {
+          const isDji = slotVendorType(s) === 'dji';
+          const vBadge = s.modem_id ? `<span class="dir-tag ${isDji ? 'voicemail' : 'in'}">${isDji ? 'DJI 4G' : 'EC20'}</span>` : '';
+          const capDesc = isDji ? '短信 · 数据' : '语音 · 短信 · 数据';
+          return `
         <div class="slot-card ${s.slot_id === activeId ? 'active-slot' : ''}">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <div>
-              <div style="font-size:14.5px;font-weight:700;">${escapeHtml(s.label)} ${s.slot_id === activeId ? '<span class="dir-tag in">主卡</span>' : ''}</div>
-              <div style="font-size:12px;color:var(--text-muted);" class="sensitive-val">${escapeHtml(s.carrier)} · ${escapeHtml(s.phone_number || s.iccid)}</div>
+              <div style="font-size:14.5px;font-weight:700;">${escapeHtml(s.label)} ${vBadge} ${s.slot_id === activeId ? '<span class="dir-tag in">主卡</span>' : ''}</div>
+              <div style="font-size:12px;color:var(--text-muted);" class="sensitive-val">${escapeHtml(s.carrier || '—')} · ${capDesc}${s.phone_number || s.iccid ? ` · ${escapeHtml(s.phone_number || s.iccid)}` : ''}</div>
             </div>
             <apple-switch size="sm" data-slot-toggle="${s.slot_id}" ${s.enabled ? 'checked' : ''}></apple-switch>
           </div>
           ${s.slot_id !== activeId ? `<button class="glass-pill-btn sm" data-slot-activate="${s.slot_id}">切为主卡槽</button>` : ''}
-        </div>`
+        </div>`;
+        }
       )
       .join('');
 
@@ -1824,12 +2039,19 @@
     });
     box.querySelectorAll('[data-slot-activate]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const res = await api(`/api/sim/slot/${btn.dataset.slotActivate}/activate`, { method: 'POST' });
-        state.simSlots = res.slots;
-        applySettings(res.settings);
-        updateTelemetryUI(res.telemetry);
-        renderSimSlots();
-        showToast(`已切换至卡槽 ${btn.dataset.slotActivate}`);
+        btn.disabled = true;
+        try {
+          const res = await api(`/api/sim/slot/${btn.dataset.slotActivate}/activate`, { method: 'POST' });
+          state.simSlots = res.slots;
+          applySettings(res.settings);
+          updateTelemetryUI(res.telemetry);
+          renderSimSlots();
+          showToast(`已切换至卡槽 ${btn.dataset.slotActivate}`);
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          btn.disabled = false;
+        }
       });
     });
   }
@@ -2412,9 +2634,14 @@
   async function sendAtCommand(cmdStr) {
     const cmd = (cmdStr || $('#atCmdInput').value).trim();
     if (!cmd) return;
-    $('#atCmdInput').value = '';
-    const data = await api('/api/hardware/at', { method: 'POST', body: JSON.stringify({ command: cmd }) });
-    showToast(`${cmd} → ${data.response.split('\n')[0]}`);
+    const modemId = ($('#atModemSelect') && !$('#atModemSelect').hidden && $('#atModemSelect').value) || null;
+    try {
+      const data = await api('/api/hardware/at', { method: 'POST', body: JSON.stringify({ command: cmd, modem_id: modemId }) });
+      if (!cmdStr) $('#atCmdInput').value = '';
+      showToast(`${cmd} → ${String(data.response || '').split('\n')[0]}`);
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 
   $('#btnSendAt').addEventListener('click', () => sendAtCommand());
@@ -2426,6 +2653,10 @@
       btn.disabled = true;
       try {
         const data = await api(`/api/hardware/action/${btn.dataset.hwAction}`, { method: 'POST' });
+        if (btn.dataset.hwAction === 'scan_usb_modems') {
+          if (Array.isArray(data.modems)) { state.modems = data.modems; renderModemControls(); }
+          await loadStatus();
+        }
         showToast(data.message);
       } catch (err) { showToast(err.message); }
       finally { btn.disabled = false; }
@@ -2841,7 +3072,10 @@
     applySettings(res.settings);
     await loadStatus();
     const count = Object.entries(res.capabilities || {}).filter(([k, v]) => k !== 'last_checked_at' && v === true).length;
-    showToast(`硬件重检完成：已就绪 ${count} 项外设`);
+    const mList = res.modems || [];
+    const ec20Cnt = mList.filter((m) => m.vendor_type === 'ec20').length;
+    const djiCnt = mList.filter((m) => m.vendor_type === 'dji').length;
+    showToast(mList.length ? `外设重检完成：EC20 ${ec20Cnt} · DJI 4G ${djiCnt}` : `硬件重检完成：已就绪 ${count} 项外设`);
   }
 
   async function refreshAllState() {

@@ -8,11 +8,12 @@
 
 ## 功能与部署条件
 
-用于在 Linux 主机上管理 EC20 的电话、短信、SIM 卡和网络设置。旁路由部分提供 DNS、端口转发等配置入口，实际执行能力取决于主机和桥接程序。
+用于在 Linux 主机上统一管理 **移远 EC20** 与 **DJI 4G 模组（如 `2ca3:4006` / `QDC507`）** 的电话、短信、SIM 卡、USB 工作模式与网络设置。支持两类模组同时接入同一台 Linux 主机，自动识别芯片与固件差异并按各自能力下发调控：
 
-- **硬件接入**　需要单独的硬件桥接程序。仅启动网页服务无法驱动 EC20，设备未连接时不会生成虚构的信号或通话记录。
+- **自动区分与独立调控**　EC20（`2c7c:*`）支持 VoLTE 语音、USB UAC 音频、短信、数据、eSIM 与 QMI/ECM/MBIM/RNDIS 模式切换；DJI 4G 模组（`2ca3:4006` 或切换后的 `QDC507`/`EG25-G` 固件）支持短信、数据、信号监测与 `usbnet`（0=短信/AT 私有模式，1=USB 网卡，2=ECM，3=NCM，4=MBIM）模式切换。语音与音频控制严格限定在支持通话的模组上，后端拒绝无效请求。
+- **硬件接入**　附带 Linux 宿主机桥接守护脚本 `scripts/modem_bridge.py`、DJI USB 模式工具 `scripts/dji_usb_mode.py` 及 udev 规则 `scripts/99-cellular-modems.rules`。未连接硬件桥接时不会生成虚构信号、音频或通话记录。
 - **可选 DNS 服务**　仓库不分发 AdGuard Home 二进制文件。需要该功能时，请在构建前按照 [安装说明](bin/adguardhome/README.md) 放置官方压缩包。
-- **验证范围**　已完成应用层本地检查，尚未完成 Docker 和真实 EC20 联调。
+- **验证范围**　已完成应用层自动化回归测试（含 EC20 + DJI 共存、鉴权、并发与异常保护），实际硬件联调需在目标 Linux 主机执行。
 
 ## 首次部署
 
@@ -25,11 +26,25 @@
 
 在本机打开 http://127.0.0.1:8000 ，使用 .env 中的 ADMIN_PASSWORD 登录。脚本不会覆盖现有 .env。请限制文件权限，不要分享 .env、data 或完整的设备连接地址。手动配置时管理密码至少 16 位，设备令牌至少 32 位，分别随机生成。
 
-## 设备
+## 设备与桥接守护
 
-本包提供网关服务，需另配兼容的 EC20 硬件桥接程序。宿主机桥接程序使用 /ws/device 路径和 token 查询参数连接本机 8000 端口，参数值来自 DEVICE_TOKEN。代理和桥接程序应关闭含查询参数的访问日志。连接后在设置中重新检测外设。容器默认不直通 USB。未映射设备时串口列表可能为空。
+宿主机运行桥接脚本连接本机 8000 端口的 `/ws/device?token=<DEVICE_TOKEN>`：
 
-设备以 type 字段区分 JSON 消息。下行 at 使用 cmd，上行 at_rx 使用 line，以 OK 或 ERROR 结束。信号数据通过 telemetry 上报。eSIM 写入与切换要求桥接端支持 esim_lpa_download 和 esim_profile_toggle，并在 90 秒内返回 type 为 esim_result 的消息，包含原请求的 request_id 和布尔值 ok。写入成功还须返回真实 iccid 字符串，可附 carrier。旧版桥接端未实现回执时请勿发起写入。超时先核对卡片，避免重复操作。上传升级包仅保存文件。
+    sudo cp scripts/99-cellular-modems.rules /etc/udev/rules.d/
+    sudo udevadm control --reload-rules && sudo udevadm trigger
+    pip3 install websockets pyserial pyusb
+    GATEWAY_URL=ws://127.0.0.1:8000 DEVICE_TOKEN=<.env中的DEVICE_TOKEN> python3 scripts/modem_bridge.py
+
+若需单独查看或切换 DJI 4G 模块 USB 工作模式（写入 NVRAM，切换后自动重新枚举）：
+
+    python3 scripts/dji_usb_mode.py status
+    python3 scripts/dji_usb_mode.py rndis   # 1: USB 网卡模式
+    python3 scripts/dji_usb_mode.py ecm     # 2: CDC-ECM
+    python3 scripts/dji_usb_mode.py dji     # 0: 短信/AT 私有模式
+
+代理和桥接程序应关闭含查询参数的访问日志。容器默认不直通 USB，未映射设备时串口列表可能为空。
+
+设备以 `type` 字段区分 JSON 消息。下行 `at` 携带 `cmd`、`request_id` 与可选 `modem_id`，上行 `at_rx` 返回 `line`、`request_id` 与 `modem_id`。桥接端上线及重检时上报 `modem_inventory`，并周期上报各模组 `telemetry`。eSIM 写入与切换要求桥接端支持 `esim_lpa_download` 和 `esim_profile_toggle`，并在 90 秒内返回 `type` 为 `esim_result` 的回执（含 `request_id`、`ok`，写入成功须含真实 `iccid`）。上传升级包仅保存文件。
 
 ## 访问与维护
 

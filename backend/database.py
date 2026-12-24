@@ -35,6 +35,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "multi_sim_enabled": True,
     "multi_sim_mode": "standby_failover",  # single | dual_standby | standby_failover
     "active_sim_slot": 1,                  # 1=SIM1, 2=SIM2(扩展), 3=eSIM
+    "active_modem_id": "",                 # 当前主控模组 ID（EC20 / DJI 共存时区分）
     "default_voice_slot": 0,               # 0=未设默认(多卡自适应多键), 1/2/3=指定默认拨号卡
     "default_sms_slot": 1,
     "sim_failover_auto": True,
@@ -385,16 +386,31 @@ def init_db() -> None:
             if col not in sms_cols:
                 conn.execute(f"ALTER TABLE sms_messages ADD COLUMN {col} {ddl}")
 
+        # Safe schema migrations for sim_slots (multi-vendor EC20 / DJI modem metadata)
+        slot_cols = {r["name"] for r in conn.execute("PRAGMA table_info(sim_slots)").fetchall()}
+        for col, ddl in [
+            ("modem_id", "TEXT DEFAULT ''"),
+            ("vendor_type", "TEXT DEFAULT 'ec20'"),
+            ("vid_pid", "TEXT DEFAULT ''"),
+            ("model", "TEXT DEFAULT ''"),
+            ("firmware", "TEXT DEFAULT ''"),
+            ("transport", "TEXT DEFAULT ''"),
+            ("usbnet_mode", "INTEGER"),
+            ("capabilities_json", "TEXT DEFAULT ''"),
+        ]:
+            if col not in slot_cols:
+                conn.execute(f"ALTER TABLE sim_slots ADD COLUMN {col} {ddl}")
+
         # Initialize clean empty physical slot structure (populated automatically by hardware detection)
         if conn.execute("SELECT COUNT(*) FROM sim_slots").fetchone()[0] == 0:
             conn.executemany(
                 """INSERT INTO sim_slots
-                   (slot_id, label, slot_type, carrier, phone_number, iccid, inserted, enabled, signal_bars)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (slot_id, label, slot_type, carrier, phone_number, iccid, inserted, enabled, signal_bars, vendor_type)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
-                    (1, "EC20 模组 #1", "usb_modem", "待检测", "", "", 0, 1, 0),
-                    (2, "EC20 模组 #2", "usb_modem", "未接入", "", "", 0, 0, 0),
-                    (3, "eSIM 卡槽", "esim", "未配置", "", "", 0, 0, 0),
+                    (1, "模组 #1", "usb_modem", "待检测", "", "", 0, 1, 0, "ec20"),
+                    (2, "模组 #2", "usb_modem", "未接入", "", "", 0, 0, 0, "ec20"),
+                    (3, "eSIM 卡槽", "esim", "未配置", "", "", 0, 0, 0, "ec20"),
                 ],
             )
 
@@ -421,10 +437,23 @@ def set_setting(key: str, value: Any) -> Dict[str, Any]:
 
 
 # ---------- Multi-SIM Slots ----------
+def _hydrate_slot(row: sqlite3.Row) -> Dict[str, Any]:
+    d = dict(row)
+    raw_caps = d.pop("capabilities_json", "") or ""
+    if raw_caps:
+        try:
+            d["capabilities"] = json.loads(raw_caps)
+        except Exception:
+            d["capabilities"] = None
+    else:
+        d["capabilities"] = None
+    return d
+
+
 def list_sim_slots() -> List[Dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM sim_slots ORDER BY slot_id ASC").fetchall()
-        return [dict(r) for r in rows]
+        return [_hydrate_slot(r) for r in rows]
 
 
 def update_sim_slot(slot_id: int, enabled: Optional[bool] = None, label: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -433,6 +462,83 @@ def update_sim_slot(slot_id: int, enabled: Optional[bool] = None, label: Optiona
             conn.execute("UPDATE sim_slots SET enabled = ? WHERE slot_id = ?", (1 if enabled else 0, slot_id))
         if label is not None:
             conn.execute("UPDATE sim_slots SET label = ? WHERE slot_id = ?", (label, slot_id))
+    return list_sim_slots()
+
+
+def bind_modem_to_slot(
+    slot_id: int,
+    *,
+    modem_id: str,
+    vendor_type: str,
+    label: Optional[str] = None,
+    vid_pid: str = "",
+    model: str = "",
+    firmware: str = "",
+    transport: str = "",
+    usbnet_mode: Optional[int] = None,
+    carrier: Optional[str] = None,
+    iccid: Optional[str] = None,
+    inserted: Optional[bool] = None,
+    enabled: Optional[bool] = None,
+    signal_bars: Optional[int] = None,
+    capabilities: Optional[Dict[str, Any]] = None,
+) -> List[Dict[str, Any]]:
+    """Create or update a slot binding for a real EC20 or DJI modem."""
+    caps_json = json.dumps(capabilities, ensure_ascii=False) if capabilities is not None else ""
+    slot_label = label or (f"DJI 4G · #{slot_id}" if vendor_type == "dji" else f"EC20 · #{slot_id}")
+    with get_conn() as conn:
+        exists = conn.execute("SELECT slot_id, enabled, carrier, iccid, inserted, signal_bars FROM sim_slots WHERE slot_id = ?", (slot_id,)).fetchone()
+        if exists:
+            conn.execute(
+                """UPDATE sim_slots
+                   SET label=?, slot_type='usb_modem', modem_id=?, vendor_type=?, vid_pid=?, model=?, firmware=?,
+                       transport=?, usbnet_mode=?, capabilities_json=?,
+                       carrier=COALESCE(?, carrier), iccid=COALESCE(?, iccid),
+                       inserted=COALESCE(?, inserted), enabled=COALESCE(?, enabled),
+                       signal_bars=COALESCE(?, signal_bars)
+                   WHERE slot_id=?""",
+                (
+                    slot_label,
+                    modem_id,
+                    vendor_type,
+                    vid_pid,
+                    model,
+                    firmware,
+                    transport,
+                    usbnet_mode,
+                    caps_json,
+                    carrier,
+                    iccid,
+                    (1 if inserted else 0) if inserted is not None else None,
+                    (1 if enabled else 0) if enabled is not None else None,
+                    signal_bars,
+                    slot_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO sim_slots
+                   (slot_id, label, slot_type, carrier, phone_number, iccid, inserted, enabled, signal_bars,
+                    modem_id, vendor_type, vid_pid, model, firmware, transport, usbnet_mode, capabilities_json)
+                   VALUES (?, ?, 'usb_modem', ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    slot_id,
+                    slot_label,
+                    carrier or "待检测",
+                    iccid or "",
+                    1 if inserted else 0,
+                    1 if (enabled is None or enabled) else 0,
+                    signal_bars or 0,
+                    modem_id,
+                    vendor_type,
+                    vid_pid,
+                    model,
+                    firmware,
+                    transport,
+                    usbnet_mode,
+                    caps_json,
+                ),
+            )
     return list_sim_slots()
 
 
